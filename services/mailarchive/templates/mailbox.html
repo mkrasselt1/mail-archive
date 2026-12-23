@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Postfach{% endblock %}
+{% block content %}
+<h1 class="pagetitle">Postfach nachstellen</h1>
+<p class="hint">Zeigt die Ordner eines Kontos und deren Inhalt – entweder komplett
+oder mit „Stand zum Datum“ (nur Nachrichten bis zu diesem Tag).</p>
+
+<form class="mailboxbar" action="/mailbox" method="get">
+    <select name="account" onchange="this.form.submit()">
+        <option value="">— Konto wählen —</option>
+        {% for a in accounts %}
+        <option value="{{ a }}" {{ 'selected' if a == account else '' }}>{{ a }}</option>
+        {% endfor %}
+    </select>
+    <input type="hidden" name="folder" value="{{ folder }}">
+    <label>Stand zum Datum
+        <input type="date" name="asof" value="{{ asof }}" onchange="this.form.submit()">
+    </label>
+    {% if asof %}<a class="clear" href="/mailbox?account={{ account|urlencode }}&folder={{ folder|urlencode }}">alles anzeigen</a>{% endif %}
+</form>
+
+{% if not account %}
+    <p class="empty">Bitte ein Konto wählen.</p>
+{% else %}
+<div class="mailbox-layout">
+    <aside class="folderlist">
+        <h3>Ordner</h3>
+        <ul>
+            {% for f in folders %}
+            <li class="{{ 'active' if f.folder == folder else '' }}">
+                <a href="/mailbox?account={{ account|urlencode }}&folder={{ f.folder|urlencode }}&asof={{ asof }}">
+                    {{ f.folder }} <span class="count">{{ f.c }}</span>
+                </a>
+            </li>
+            {% endfor %}
+            {% if not folders %}<li class="muted">keine Ordner</li>{% endif %}
+        </ul>
+    </aside>
+
+    <section class="folderview">
+        {% if not folder %}
+            <p class="empty">Links einen Ordner wählen.</p>
+        {% else %}
+            <h3>{{ folder }} · {{ total }} Nachricht(en){% if asof %} (Stand {{ asof }}){% endif %}</h3>
+            <ul class="results compact">
+                {% for r in rows %}
+                <li class="result">
+                    <div class="result-head">
+                        <span class="dirdot dir-{{ r.direction }}" title="{{ 'ausgehend' if r.direction=='out' else 'eingehend' }}"></span>
+                        <a class="subject" href="/message/{{ r.sha256 }}">{{ r.subject or "(kein Betreff)" }}</a>
+                        {% if r.has_attachments %}<span class="tag">📎</span>{% endif %}
+                        <span class="date">{{ r.date_sent|dt }}</span>
+                    </div>
+                    <div class="meta">
+                        <span class="from">{{ r.from_name or r.from_addr or "?" }}</span>
+                        {% if r.to_addrs %}<span class="to">→ {{ r.to_addrs }}</span>{% endif %}
+                    </div>
+                </li>
+                {% endfor %}
+                {% if not rows %}<li class="muted">leer</li>{% endif %}
+            </ul>
+            <nav class="pager">
+                {% set qs = "account=" ~ (account|urlencode) ~ "&folder=" ~ (folder|urlencode) ~ "&asof=" ~ asof %}
+                {% if page > 1 %}<a href="/mailbox?{{ qs }}&page={{ page - 1 }}">← Zurück</a>{% endif %}
+                <span>Seite {{ page }}</span>
+                {% if has_next %}<a href="/mailbox?{{ qs }}&page={{ page + 1 }}">Weiter →</a>{% endif %}
+            </nav>
+        {% endif %}
+    </section>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Zeitachse{% endblock %}
+{% block content %}
+<h1 class="pagetitle">Zeitachse</h1>
+<p class="hint">Alle Nachrichten im zeitlichen Verlauf, nach Richtung farbkodiert.
+Eine Spalte anklicken öffnet die Suche für diesen Zeitraum.</p>
+
+<form class="timelinebar" action="/timeline" method="get">
+    <label>Raster
+        <select name="gran" onchange="this.form.submit()">
+            <option value="day"   {{ 'selected' if gran=='day'   else '' }}>Tag</option>
+            <option value="week"  {{ 'selected' if gran=='week'  else '' }}>Woche</option>
+            <option value="month" {{ 'selected' if gran=='month' else '' }}>Monat</option>
+        </select>
+    </label>
+    <select name="account" onchange="this.form.submit()">
+        <option value="">alle Konten</option>
+        {% for a in accounts %}
+        <option value="{{ a }}" {{ 'selected' if a == account else '' }}>{{ a }}</option>
+        {% endfor %}
+    </select>
+    <label>von <input type="date" name="from" value="{{ date_from }}" onchange="this.form.submit()"></label>
+    <label>bis <input type="date" name="to" value="{{ date_to }}" onchange="this.form.submit()"></label>
+</form>
+
+<div class="legend">
+    <span class="lg"><span class="sw dir-in"></span> eingehend ({{ sum_in }})</span>
+    <span class="lg"><span class="sw dir-out"></span> ausgehend ({{ sum_out }})</span>
+</div>
+
+{% if not series %}
+    <p class="empty">Keine datierten Nachrichten im gewählten Zeitraum.</p>
+{% else %}
+<div class="chart">
+    {% for s in series %}
+    <a class="col" href="/?from={{ s.start|d }}&to={{ s.end|d }}&cross=1"
+       title="{{ s.start|d }}{% if gran != 'day' %} – {{ s.end|d }}{% endif %}&#10;eingehend: {{ s['in'] }}&#10;ausgehend: {{ s.out }}">
+        <div class="bars">
+            <div class="seg dir-out" style="height: {{ (s.out / max_total * 220)|round(2) }}px"></div>
+            <div class="seg dir-in"  style="height: {{ (s['in'] / max_total * 220)|round(2) }}px"></div>
+        </div>
+        <div class="collabel">
+            {% if gran == 'month' %}{{ s.start.strftime('%Y-%m') }}
+            {% elif gran == 'week' %}{{ s.start.strftime('%d.%m') }}
+            {% else %}{{ s.start.strftime('%d.%m') }}{% endif %}
+        </div>
+    </a>
+    {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

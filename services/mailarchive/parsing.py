@@ -19,6 +19,29 @@ _RE_PREFIX = re.compile(
     re.IGNORECASE,
 )
 
+# Ordnernamen, die auf "gesendet/ausgehend" hindeuten.
+_SENT_FOLDER_RE = re.compile(
+    r"(sent|gesendet|gesendete|outbox|postausgang|ausgang)", re.IGNORECASE
+)
+
+
+def classify_direction(from_addr, folder, own_addresses, source) -> str:
+    """'out' (ausgehend) oder 'in' (eingehend) fuer eine Fundstelle.
+
+    - Journal-Kopien sind immer ausgehend.
+    - Stammt die Mail von einer eigenen Adresse -> ausgehend.
+    - Liegt sie in einem Gesendet-Ordner -> ausgehend.
+    - Sonst eingehend.
+    """
+    if source == "journal":
+        return "out"
+    fa = (from_addr or "").strip().lower()
+    if fa and own_addresses and fa in own_addresses:
+        return "out"
+    if folder and _SENT_FOLDER_RE.search(folder):
+        return "out"
+    return "in"
+
 
 def _ids(value: str | None) -> list[str]:
     """Alle <...> Message-IDs aus einem Header extrahieren."""

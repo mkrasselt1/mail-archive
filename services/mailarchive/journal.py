@@ -35,9 +35,12 @@ class JournalHandler:
         raw = envelope.content
         if isinstance(raw, str):
             raw = raw.encode("utf-8", "replace")
-        account = (envelope.mail_from or "journal").strip() or "journal"
+        mail_from = (envelope.mail_from or "").strip()
         try:
             with self.lock:
+                # Absenderadresse einem konfigurierten Konto zuordnen, sonst roh.
+                mapping = db.address_to_account(self.conn)
+                account = mapping.get(mail_from.lower(), mail_from or "journal")
                 ingest_raw(self.conn, raw, account, "JOURNAL", "journal")
         except Exception:  # noqa: BLE001
             log.exception("Journal-Einspeichern fehlgeschlagen")

@@ -21,6 +21,7 @@ services:
       DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
       STORE_PATH: /data/store
       CONFIG_PATH: /config/accounts.yml
+      CONFIG_SECRET: ${CONFIG_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     env_file:
       - .env
@@ -56,6 +57,7 @@ services:
     environment:
       DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
       STORE_PATH: /data/store
+      CONFIG_SECRET: ${CONFIG_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       # Store nur lesend -> UI kann das Archiv nicht veraendern.

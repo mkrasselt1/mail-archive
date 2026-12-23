@@ -4,6 +4,10 @@ Docker-basiertes Backup/Archiv für **mehrere Mail-Konten** mit **Volltextsuche*
 **Deduplizierung** und **Thread-/Verlaufsansicht**. Rein lesend – es wird nichts
 bearbeitet, nur archiviert und durchsuchbar gemacht.
 
+Konten und Einstellungen werden **im Browser** verwaltet (`/settings`) und in der
+Datenbank gespeichert; eine vorhandene `config/accounts.yml` wird beim ersten
+Start einmalig importiert.
+
 Erfasst wird auf **zwei** Wegen gleichzeitig:
 
 1. **IMAP-Polling** (`fetcher`) – holt in regelmäßigen Abständen alle Ordner
@@ -40,7 +44,7 @@ Erfasst wird auf **zwei** Wegen gleichzeitig:
 | `db`      | PostgreSQL 16 (Metadaten + FTS)                   | –                   |
 | `fetcher` | IMAP-Polling, read-only, inkrementell             | –                   |
 | `journal` | SMTP-Empfänger für ausgehende Kopien              | `127.0.0.1:8025`    |
-| `web`     | Such-UI, Thread-/Verlaufsansicht (Store read-only)| `127.0.0.1:8080`    |
+| `web`     | UI: Suche, Postfach, Zeitachse, Konten (Store read-only) | `127.0.0.1:8080` |
 
 Alle drei Python-Dienste laufen aus **einem** Image (`services/`), nur mit
 unterschiedlichem Startbefehl.
@@ -50,56 +54,55 @@ unterschiedlichem Startbefehl.
 Voraussetzung: Docker + Docker Compose.
 
 ```powershell
-# 1. Konfiguration anlegen
+# 1. Umgebung anlegen und ein Secret fuer die Passwort-Verschluesselung setzen
 copy .env.example .env
-copy config\accounts.example.yml config\accounts.yml
-```
-
-```powershell
-# 2. .env und config\accounts.yml bearbeiten (Konten, Passwörter)
 notepad .env
-notepad config\accounts.yml
 ```
 
 ```powershell
-# 3. Starten
+# 2. Starten
 docker compose up -d --build
 ```
 
 ```powershell
-# 4. Logs des Fetchers ansehen
+# 3. Logs des Fetchers ansehen
 docker compose logs -f fetcher
 ```
 
-Danach die Oberfläche öffnen: <http://127.0.0.1:8080>
+Danach die Oberfläche öffnen und unter **Einstellungen** die Konten anlegen:
+<http://127.0.0.1:8080/settings>
+
+> Optional: Statt die Konten im Browser anzulegen, kannst du vorab
+> `config\accounts.yml` (aus `config\accounts.example.yml`) befüllen – sie wird
+> beim ersten Start einmalig in die DB importiert.
 
 Der erste Durchlauf lädt je nach Postfachgröße eine Weile. Folgende Durchläufe
 sind inkrementell (nur neue UIDs).
 
-## Konten konfigurieren (`config/accounts.yml`)
+## Konten verwalten
 
-```yaml
-poll_interval: 300          # Sekunden zwischen den Durchläufen
-accounts:
-  - name: eric-gmail        # eindeutiger Anzeigename
-    host: imap.gmail.com
-    port: 993
-    ssl: true
-    username: adresse@googlemail.com
-    password_env: IMAP_ERIC_GMAIL   # Passwort steht in .env unter diesem Namen
-    folders: ["ALL"]        # ALL = alle Ordner, oder Liste wie ["INBOX","Gesendet"]
-    exclude_folders: ["[Gmail]/Spam", "[Gmail]/Papierkorb"]
-```
+**Empfohlen: im Browser** unter <http://127.0.0.1:8080/settings>.
 
-- **Passwörter** gehören in `.env` (Variablenname = `password_env`), nicht in die
-  YAML. Für Gmail/Google ein **App-Passwort** erzeugen (2FA erforderlich).
-- `folders: ["ALL"]` listet alle wählbaren Ordner automatisch.
-- Für Gmail empfiehlt sich, `[Gmail]/Alle Nachrichten` **auszuschließen** oder nur
-  diesen Ordner zu nehmen – sonst wird viel doppelt geholt (die Dedup fängt es
-  zwar ab, kostet aber Zeit).
+- Konto **anlegen/bearbeiten/löschen**, einzelne Konten **aktiv/inaktiv** schalten.
+- **„Verbindung testen"** prüft Host/Login direkt per IMAP.
+- **Eigene Adresse** pro Konto eintragen – daraus wird für die Zeitachse
+  erkannt, ob eine Mail ein- oder ausgehend ist.
+- **Ordner:** `ALL` (alle) oder eine Liste wie `INBOX, Gesendet`; dazu optional
+  auszuschließende Ordner (z. B. `[Gmail]/Spam`).
+- Passwörter werden mit `CONFIG_SECRET` verschlüsselt in der DB abgelegt.
+  Für Gmail/Google ein **App-Passwort** erzeugen (2FA erforderlich).
+- Das **Abruf-Intervall** und der Standard **„Suche über alle Konten"** stehen
+  ebenfalls unter *Einstellungen → Allgemein*.
 
-Änderungen an `accounts.yml` werden beim nächsten Durchlauf automatisch gelesen
-(kein Neustart nötig).
+Änderungen greifen beim nächsten Fetcher-Durchlauf automatisch (kein Neustart).
+
+**Alternativ / für den Erststart:** eine `config/accounts.yml` (siehe
+`config/accounts.example.yml`). Sie wird **einmalig** in die DB importiert, wenn
+dort noch keine Konten stehen – danach ist die Web-UI maßgeblich.
+
+> Für Gmail empfiehlt sich, `[Gmail]/Alle Nachrichten` **auszuschließen** oder nur
+> diesen Ordner zu nehmen – sonst wird viel doppelt geholt (die Dedup fängt es
+> zwar ab, kostet aber Zeit).
 
 ## Ausgehende Mails: SMTP-Journal einrichten (optional)
 
@@ -132,11 +135,22 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
 
 ## Bedienung (Web-UI)
 
-- **Suche:** Volltext über Betreff, Absender/Empfänger, Text und Anhangsnamen
-  (deutsches Stemming, `websearch`-Syntax: `rechnung -storno "exakte phrase"`).
-- **Kontofilter:** oben, um auf ein Konto einzuschränken.
-- **Nachricht:** alle Header, Anhänge zum Download, „Rohmail (.eml)“ und
-  die Liste der Fundstellen.
+- **Suche** (`/`): Volltext über Betreff, Absender/Empfänger, Text und
+  Anhangsnamen (deutsches Stemming, `websearch`-Syntax:
+  `rechnung -storno "exakte phrase"`). Filter für **Konto**, **Richtung**
+  (ein-/ausgehend) und **Datumsbereich**. Der Schalter **„Alle Konten
+  durchsuchen"** wechselt zwischen kontoübergreifender Suche und Einschränkung
+  auf ein Konto (Standard einstellbar).
+- **Postfach** (`/mailbox`): stellt das Postfach eines Kontos nach – Ordnerbaum
+  mit Zählern und Nachrichtenliste. Entweder **komplett** oder mit **„Stand zum
+  Datum"** (nur Nachrichten bis zu diesem Tag; angenähert über das Sendedatum,
+  da keine historischen Ordnerbewegungen gespeichert werden).
+- **Zeitachse** (`/timeline`): alle Nachrichten im zeitlichen Verlauf, **zwei
+  Farben** für eingehend (grün) und ausgehend (orange); Raster Tag/Woche/Monat,
+  nach Konto filterbar. Ein Klick auf eine Spalte öffnet die Suche für diesen
+  Zeitraum.
+- **Nachricht:** alle Header, Anhänge zum Download, „Rohmail (.eml)" und die
+  Liste der Fundstellen.
 - **Verlauf:** zeigt den ganzen Thread chronologisch; Varianten sind markiert.
 
 ## Datensicherung
@@ -144,9 +158,12 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
 Alles Wichtige liegt in zwei Docker-Volumes:
 
 - `maildata` → der `.eml`-Store (die eigentlichen Mails).
-- `pgdata` → der Index/die Metadaten (aus dem Store jederzeit neu aufbaubar).
+- `pgdata` → Index/Metadaten **sowie Konten + Einstellungen** (inkl. der
+  verschlüsselten Passwörter).
 
-Für ein Backup reicht der **Store** – der Index lässt sich daraus neu erzeugen.
+Für ein Backup der **Mails** reicht der Store – der Suchindex lässt sich daraus
+neu erzeugen. Die **Kontenkonfiguration** liegt dagegen nur in `pgdata` (bzw. in
+einer `accounts.yml`), also beides sichern, wenn du sie behalten willst.
 Store als Tar sichern:
 
 ```powershell
@@ -178,15 +195,16 @@ mail-archive/
    ├─ Dockerfile
    ├─ requirements.txt
    └─ mailarchive/
-      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Sync-Status)
+      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Konten, Settings)
       ├─ config.py         # ENV + accounts.yml
+      ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
       ├─ storage.py        # content-addressed .eml-Store
-      ├─ parsing.py        # Header/Text/Anhänge/Thread-Berechnung
-      ├─ db.py             # PostgreSQL-Zugriff
+      ├─ parsing.py        # Header/Text/Anhänge/Thread + Richtungserkennung
+      ├─ db.py             # PostgreSQL-Zugriff (Nachrichten, Konten, Settings)
       ├─ ingest.py         # gemeinsamer Einspeicher-Pfad
-      ├─ fetcher.py        # IMAP-Polling (read-only)
+      ├─ fetcher.py        # IMAP-Polling (read-only), Konten aus DB
       ├─ journal.py        # SMTP-Empfänger
-      ├─ web.py            # FastAPI-UI
-      ├─ templates/
+      ├─ web.py            # FastAPI-UI: Suche, Postfach, Zeitachse, Einstellungen
+      ├─ templates/        # base, search, thread, message, mailbox, timeline, settings
       └─ static/
 ```

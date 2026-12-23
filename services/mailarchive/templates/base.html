@@ -9,12 +9,12 @@
 <body>
 <header class="topbar">
     <a class="brand" href="/">📬 Mail-Archiv</a>
-    <form class="searchform" action="/" method="get">
-        <input type="search" name="q" value="{{ q|default('', true) }}"
-               placeholder="Volltextsuche (Betreff, Absender, Text, Anhangsname)…" autofocus>
-        {% if account %}<input type="hidden" name="account" value="{{ account }}">{% endif %}
-        <button type="submit">Suchen</button>
-    </form>
+    <nav class="mainnav">
+        <a href="/" class="{{ 'active' if nav == 'search' else '' }}">Suche</a>
+        <a href="/mailbox" class="{{ 'active' if nav == 'mailbox' else '' }}">Postfach</a>
+        <a href="/timeline" class="{{ 'active' if nav == 'timeline' else '' }}">Zeitachse</a>
+        <a href="/settings" class="{{ 'active' if nav == 'settings' else '' }}">Einstellungen</a>
+    </nav>
 </header>
 <main>
     {% block content %}{% endblock %}

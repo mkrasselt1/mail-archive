@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-from . import config, db
+from . import config, crypto, db
 from .ingest import ingest_raw
 
 logging.basicConfig(
@@ -76,7 +76,8 @@ def _internaldate(resp_bytes) -> datetime.datetime | None:
         return None
 
 
-def fetch_folder(conn, imap, account_name: str, folder: str) -> int:
+def fetch_folder(conn, imap, account_name: str, folder: str,
+                 own_addresses: set) -> int:
     typ, _ = imap.select(f'"{folder}"', readonly=True)  # EXAMINE
     if typ != "OK":
         log.warning("Ordner %s/%s nicht waehlbar", account_name, folder)
@@ -110,6 +111,7 @@ def fetch_folder(conn, imap, account_name: str, folder: str) -> int:
             ingest_raw(
                 conn, raw, account_name, folder, "imap",
                 uid=str(uid), internaldate=internaldate,
+                own_addresses=own_addresses,
             )
         except Exception:  # noqa: BLE001
             log.exception("Einspeichern fehlgeschlagen %s/%s UID %s",
@@ -126,16 +128,20 @@ def fetch_account(conn, account: dict) -> None:
     host = account["host"]
     port = int(account.get("port", 993))
     use_ssl = account.get("ssl", True)
+    own = {a for a in (
+        (account.get("address") or "").strip().lower(),
+        (account.get("username") or "").strip().lower(),
+    ) if a}
     log.info("Konto %s: verbinde %s:%s", name, host, port)
 
     imap = (imaplib.IMAP4_SSL(host, port) if use_ssl
             else imaplib.IMAP4(host, port))
     try:
-        imap.login(account["username"], config.resolve_password(account))
+        imap.login(account["username"], account["password"])
         total = 0
         for folder in list_folders(imap, account):
             try:
-                total += fetch_folder(conn, imap, name, folder)
+                total += fetch_folder(conn, imap, name, folder, own)
             except Exception:  # noqa: BLE001
                 log.exception("Ordner %s/%s fehlgeschlagen", name, folder)
         log.info("Konto %s: %d neue Fundstellen", name, total)
@@ -146,24 +152,78 @@ def fetch_account(conn, account: dict) -> None:
             pass
 
 
+def _account_row_to_dict(row: dict) -> dict:
+    folders = row.get("folders")
+    if folders == "ALL" or folders is None:
+        folders = ["ALL"]
+    elif isinstance(folders, str):
+        folders = [folders]
+    return {
+        "name": row["name"],
+        "host": row["host"],
+        "port": row["port"],
+        "ssl": row["ssl"],
+        "username": row["username"],
+        "address": row.get("address") or row["username"],
+        "password": crypto.decrypt(row.get("password_enc")),
+        "folders": folders,
+        "exclude_folders": row.get("exclude_folders") or [],
+    }
+
+
+def import_yaml_once(conn) -> None:
+    """Importiert accounts.yml einmalig in die DB, falls diese noch leer ist."""
+    if db.count_accounts(conn) > 0:
+        return
+    cfg = config.load_config()
+    accounts = cfg.get("accounts", []) or []
+    if not accounts:
+        return
+    log.info("Importiere %d Konto(en) aus %s in die DB.", len(accounts), config.CONFIG_PATH)
+    for acc in accounts:
+        try:
+            pw = config.resolve_password(acc)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Konto %s uebersprungen: %s", acc.get("name"), exc)
+            continue
+        folders = acc.get("folders", "ALL")
+        if folders == ["ALL"] or folders == "ALL" or not folders:
+            folders = "ALL"
+        db.insert_account(conn, {
+            "name": acc["name"],
+            "host": acc["host"],
+            "port": int(acc.get("port", 993)),
+            "ssl": bool(acc.get("ssl", True)),
+            "username": acc["username"],
+            "address": acc.get("address") or acc["username"],
+            "password_enc": crypto.encrypt(pw),
+            "folders": folders,
+            "exclude_folders": acc.get("exclude_folders", []),
+            "enabled": True,
+        })
+    if cfg.get("poll_interval"):
+        db.set_setting(conn, "poll_interval", int(cfg["poll_interval"]))
+
+
 def main() -> None:
     conn = db.connect()
     db.init_schema(conn)
+    import_yaml_once(conn)
     log.info("Fetcher gestartet.")
     run_once = os.environ.get("RUN_ONCE", "").lower() in ("1", "true", "yes")
     while True:
-        cfg = config.load_config()
-        accounts = cfg.get("accounts", []) or []
-        if not accounts:
-            log.warning("Keine Konten in %s konfiguriert.", config.CONFIG_PATH)
-        for account in accounts:
+        rows = db.list_accounts(conn, only_enabled=True)
+        if not rows:
+            log.warning("Keine aktiven Konten konfiguriert (Web-UI: /settings).")
+        for row in rows:
             try:
-                fetch_account(conn, account)
+                fetch_account(conn, _account_row_to_dict(row))
             except Exception:  # noqa: BLE001
-                log.exception("Konto %s fehlgeschlagen", account.get("name"))
+                log.exception("Konto %s fehlgeschlagen", row.get("name"))
         if run_once:
             break
-        interval = int(cfg.get("poll_interval", 300))
+        interval = int(db.get_setting(conn, "poll_interval",
+                                      os.environ.get("POLL_INTERVAL", "300")))
         log.info("Durchlauf fertig, warte %ds.", interval)
         time.sleep(interval)
 

@@ -1,36 +1,48 @@
 {% extends "base.html" %}
 {% block content %}
+<form class="searchbar" action="/" method="get">
+    <input type="search" name="q" value="{{ q }}"
+           placeholder="Volltextsuche (Betreff, Absender, Text, Anhangsname)…" autofocus>
+    <button type="submit">Suchen</button>
+    <div class="filterrow">
+        <label class="chk">
+            <input type="checkbox" name="cross" value="1" {{ 'checked' if cross_on else '' }}
+                   onchange="this.form.submit()">
+            Alle Konten durchsuchen
+        </label>
+        <select name="account" onchange="this.form.submit()">
+            <option value="">— Konto —</option>
+            {% for a in accounts %}
+            <option value="{{ a }}" {{ 'selected' if a == account else '' }}>{{ a }}</option>
+            {% endfor %}
+        </select>
+        <select name="direction" onchange="this.form.submit()">
+            <option value="">ein + aus</option>
+            <option value="in"  {{ 'selected' if direction == 'in'  else '' }}>nur eingehend</option>
+            <option value="out" {{ 'selected' if direction == 'out' else '' }}>nur ausgehend</option>
+        </select>
+        <label>von <input type="date" name="from" value="{{ date_from }}" onchange="this.form.submit()"></label>
+        <label>bis <input type="date" name="to" value="{{ date_to }}" onchange="this.form.submit()"></label>
+    </div>
+</form>
+
 <div class="stats">
     {{ stat_messages }} eindeutige Nachrichten · {{ stat_occ }} Fundstellen
-    {% if accounts %}
-    <span class="filters">
-        · Konto:
-        <a href="/?q={{ q|urlencode }}" class="{{ '' if account else 'active' }}">alle</a>
-        {% for a in accounts %}
-            <a href="/?q={{ q|urlencode }}&account={{ a|urlencode }}"
-               class="{{ 'active' if a == account else '' }}">{{ a }}</a>
-        {% endfor %}
-    </span>
-    {% endif %}
 </div>
 
 {% if q %}
     <p class="resultinfo">{{ total }} Treffer für „{{ q }}“</p>
 {% else %}
-    <p class="resultinfo">Neueste Nachrichten{% if account %} in {{ account }}{% endif %}</p>
+    <p class="resultinfo">{{ total }} Nachrichten{% if account and not cross_on %} in {{ account }}{% endif %}</p>
 {% endif %}
 
-{% if not rows %}
-    <p class="empty">Keine Nachrichten gefunden.</p>
-{% endif %}
+{% if not rows %}<p class="empty">Keine Nachrichten gefunden.</p>{% endif %}
 
 <ul class="results">
     {% for r in rows %}
     <li class="result">
         <div class="result-head">
-            <a class="subject" href="/message/{{ r.sha256 }}">
-                {{ r.subject or "(kein Betreff)" }}
-            </a>
+            <a class="subject" href="/message/{{ r.sha256 }}">{{ r.subject or "(kein Betreff)" }}</a>
             {% if r.has_attachments %}<span class="tag">📎</span>{% endif %}
             <span class="date">{{ r.date_sent|dt }}</span>
         </div>
@@ -41,7 +53,7 @@
         {% if r.snippet %}<div class="snippet">{{ r.snippet|safe }}</div>{% endif %}
         <div class="occ">
             {% for o in r.occurrences %}
-                <span class="badge {{ o.source }}">{{ o.account }}/{{ o.folder }}</span>
+                <span class="badge dir-{{ o.direction or 'in' }}">{{ o.account }}/{{ o.folder }}</span>
             {% endfor %}
             <a class="threadlink" href="/thread?id={{ r.thread_id|urlencode }}">Verlauf anzeigen</a>
         </div>
@@ -50,12 +62,9 @@
 </ul>
 
 <nav class="pager">
-    {% if page > 1 %}
-        <a href="/?q={{ q|urlencode }}&account={{ account|urlencode }}&page={{ page - 1 }}">← Zurück</a>
-    {% endif %}
+    {% set qs = "q=" ~ (q|urlencode) ~ "&account=" ~ (account|urlencode) ~ "&cross=" ~ ('1' if cross_on else '0') ~ "&direction=" ~ direction ~ "&from=" ~ date_from ~ "&to=" ~ date_to %}
+    {% if page > 1 %}<a href="/?{{ qs }}&page={{ page - 1 }}">← Zurück</a>{% endif %}
     <span>Seite {{ page }}</span>
-    {% if has_next %}
-        <a href="/?q={{ q|urlencode }}&account={{ account|urlencode }}&page={{ page + 1 }}">Weiter →</a>
-    {% endif %}
+    {% if has_next %}<a href="/?{{ qs }}&page={{ page + 1 }}">Weiter →</a>{% endif %}
 </nav>
 {% endblock %}

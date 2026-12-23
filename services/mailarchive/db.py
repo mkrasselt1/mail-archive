@@ -84,15 +84,18 @@ def upsert_message(conn, sha, rel_path, size, meta) -> bool:
         return cur.rowcount > 0
 
 
-def add_occurrence(conn, sha, account, folder, source, uid="", internaldate=None):
+def add_occurrence(conn, sha, account, folder, source, uid="",
+                   internaldate=None, direction=None):
     with conn.cursor() as cur:
         cur.execute(
             """
-            INSERT INTO occurrences (sha256, account, folder, source, uid, internaldate)
-            VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (sha256, account, folder, uid) DO NOTHING
+            INSERT INTO occurrences
+                (sha256, account, folder, source, uid, internaldate, direction)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (sha256, account, folder, uid)
+            DO UPDATE SET direction = COALESCE(occurrences.direction, EXCLUDED.direction)
             """,
-            (sha, account, folder, source, uid or "", internaldate),
+            (sha, account, folder, source, uid or "", internaldate, direction),
         )
 
 
@@ -120,4 +123,123 @@ def set_sync_state(conn, account, folder, uidvalidity, last_uid):
                 updated_at  = now()
             """,
             (account, folder, uidvalidity, last_uid),
+        )
+
+
+# --------------------------------------------------------------------------
+# Konten (werden in der DB verwaltet, Web-UI)
+# --------------------------------------------------------------------------
+
+def list_accounts(conn, only_enabled: bool = False) -> list[dict]:
+    sql = "SELECT * FROM accounts"
+    if only_enabled:
+        sql += " WHERE enabled = TRUE"
+    sql += " ORDER BY name"
+    with conn.cursor() as cur:
+        cur.execute(sql)
+        return cur.fetchall()
+
+
+def get_account(conn, account_id: int) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM accounts WHERE id = %s", (account_id,))
+        return cur.fetchone()
+
+
+def insert_account(conn, data: dict) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO accounts
+                (name, host, port, ssl, username, address, password_enc,
+                 folders, exclude_folders, enabled)
+            VALUES
+                (%(name)s, %(host)s, %(port)s, %(ssl)s, %(username)s, %(address)s,
+                 %(password_enc)s, %(folders)s, %(exclude_folders)s, %(enabled)s)
+            RETURNING id
+            """,
+            {
+                **data,
+                "folders": Json(data.get("folders", "ALL")),
+                "exclude_folders": Json(data.get("exclude_folders", [])),
+            },
+        )
+        return cur.fetchone()["id"]
+
+
+def update_account(conn, account_id: int, data: dict, set_password: bool) -> None:
+    fields = [
+        "name = %(name)s", "host = %(host)s", "port = %(port)s", "ssl = %(ssl)s",
+        "username = %(username)s", "address = %(address)s",
+        "folders = %(folders)s", "exclude_folders = %(exclude_folders)s",
+        "enabled = %(enabled)s", "updated_at = now()",
+    ]
+    params = {
+        **data,
+        "id": account_id,
+        "folders": Json(data.get("folders", "ALL")),
+        "exclude_folders": Json(data.get("exclude_folders", [])),
+    }
+    if set_password:
+        fields.append("password_enc = %(password_enc)s")
+    with conn.cursor() as cur:
+        cur.execute(
+            f"UPDATE accounts SET {', '.join(fields)} WHERE id = %(id)s", params
+        )
+
+
+def delete_account(conn, account_id: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM accounts WHERE id = %s", (account_id,))
+
+
+def count_accounts(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS c FROM accounts")
+        return cur.fetchone()["c"]
+
+
+def own_addresses(conn) -> set[str]:
+    """Alle eigenen Adressen (fuer Richtungserkennung), klein geschrieben."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT username, address FROM accounts")
+        out: set[str] = set()
+        for row in cur.fetchall():
+            for val in (row["address"], row["username"]):
+                if val:
+                    out.add(val.strip().lower())
+        return out
+
+
+def address_to_account(conn) -> dict[str, str]:
+    """Mappt eigene Adresse -> Kontoname (fuer Journal-Zuordnung)."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT name, username, address FROM accounts")
+        out: dict[str, str] = {}
+        for row in cur.fetchall():
+            for val in (row["address"], row["username"]):
+                if val:
+                    out[val.strip().lower()] = row["name"]
+        return out
+
+
+# --------------------------------------------------------------------------
+# Einstellungen (Key/Value)
+# --------------------------------------------------------------------------
+
+def get_setting(conn, key: str, default=None):
+    with conn.cursor() as cur:
+        cur.execute("SELECT value FROM settings WHERE key = %s", (key,))
+        row = cur.fetchone()
+        return row["value"] if row else default
+
+
+def set_setting(conn, key: str, value: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (%s, %s)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+            """,
+            (key, str(value)),
         )

@@ -1,22 +1,26 @@
-"""Web-UI: Volltextsuche, Thread-/Verlaufsansicht, Nachrichtendetail.
+"""Web-UI: Suche, Postfach-Browser, Zeitachse, Konten-Einstellungen.
 
 Der Store wird read-only gemountet; dieses UI aendert niemals etwas am Archiv.
+Konten/Einstellungen liegen in der DB und werden hier gepflegt.
 """
+import calendar
+import datetime
 import email
+import imaplib
 import logging
 import os
 from contextlib import asynccontextmanager
 from email import policy
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from . import config, db, parsing, storage
+from . import config, crypto, db, parsing, storage
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("mailarchive.web")
@@ -30,16 +34,13 @@ pool: ConnectionPool | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global pool
-    # Schema sicherstellen (falls web zuerst startet)
     boot = db.connect()
     db.init_schema(boot)
     boot.close()
     pool = ConnectionPool(
         config.DATABASE_URL,
         kwargs={"row_factory": dict_row, "autocommit": True},
-        min_size=1,
-        max_size=8,
-        open=True,
+        min_size=1, max_size=8, open=True,
     )
     yield
     pool.close()
@@ -48,122 +49,143 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Mail-Archiv", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=_BASE / "static"), name="static")
 templates = Jinja2Templates(directory=str(_BASE / "templates"))
+templates.env.filters["dt"] = lambda v: v.strftime("%Y-%m-%d %H:%M") if v else ""
+templates.env.filters["d"] = lambda v: v.strftime("%Y-%m-%d") if v else ""
 
 
-def _fmt_dt(value):
-    if not value:
-        return ""
-    return value.strftime("%Y-%m-%d %H:%M")
+# --------------------------------------------------------------------------
+# Hilfsfunktionen
+# --------------------------------------------------------------------------
 
-
-templates.env.filters["dt"] = _fmt_dt
-
-
-def _occurrences(conn, sha_list: list[str]) -> dict[str, list[dict]]:
+def _occurrences(conn, sha_list):
     if not sha_list:
         return {}
     with conn.cursor() as cur:
         cur.execute(
-            """
-            SELECT sha256, account, folder, source, uid, internaldate
-            FROM occurrences WHERE sha256 = ANY(%s)
-            ORDER BY account, folder
-            """,
+            "SELECT sha256, account, folder, source, uid, direction, internaldate "
+            "FROM occurrences WHERE sha256 = ANY(%s) ORDER BY account, folder",
             (sha_list,),
         )
-        out: dict[str, list[dict]] = {}
+        out = {}
         for row in cur.fetchall():
             out.setdefault(row["sha256"], []).append(row)
         return out
 
 
+def _distinct_accounts(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT account FROM occurrences ORDER BY account")
+        return [r["account"] for r in cur.fetchall()]
+
+
+def _as_bool(value) -> bool:
+    return str(value).lower() in ("1", "true", "on", "yes", "ja")
+
+
+def _bucket_end(start: datetime.date, gran: str) -> datetime.date:
+    if gran == "day":
+        return start
+    if gran == "week":
+        return start + datetime.timedelta(days=6)
+    # month
+    last = calendar.monthrange(start.year, start.month)[1]
+    return datetime.date(start.year, start.month, last)
+
+
+# --------------------------------------------------------------------------
+# Suche / Nachrichtenliste
+# --------------------------------------------------------------------------
+
 @app.get("/", response_class=HTMLResponse)
 def home(
     request: Request,
-    q: str = Query("", description="Suchbegriff"),
+    q: str = Query(""),
     account: str = Query(""),
+    cross: str = Query(""),
+    direction: str = Query(""),
+    date_from: str = Query("", alias="from"),
+    date_to: str = Query("", alias="to"),
     page: int = Query(1, ge=1),
 ):
     assert pool is not None
     offset = (page - 1) * PAGE_SIZE
-    params: dict = {"limit": PAGE_SIZE, "offset": offset}
-    where = []
-    if account:
-        where.append(
-            "EXISTS (SELECT 1 FROM occurrences o "
-            "WHERE o.sha256 = m.sha256 AND o.account = %(account)s)"
-        )
-        params["account"] = account
-
     with pool.connection() as conn:
+        accounts = _distinct_accounts(conn)
+        cross_default = _as_bool(db.get_setting(conn, "search_cross_account", "1"))
+        cross_on = _as_bool(cross) if cross != "" else cross_default
+        # Ohne "alle Konten" und ohne gewaehltes Konto -> auf erstes Konto einschraenken
+        if not cross_on and not account and accounts:
+            account = accounts[0]
+
+        where, params = [], {"limit": PAGE_SIZE, "offset": offset}
         if q.strip():
             params["q"] = q
-            where.insert(0, "m.fts @@ websearch_to_tsquery('german', %(q)s)")
-            where_sql = " AND ".join(where)
+            where.append("m.fts @@ websearch_to_tsquery('german', %(q)s)")
+        if date_from:
+            params["from"] = date_from
+            where.append("m.date_sent >= %(from)s::date")
+        if date_to:
+            params["to"] = date_to
+            where.append("m.date_sent < (%(to)s::date + 1)")
+        occ = []
+        if account:
+            params["account"] = account
+            occ.append("o.account = %(account)s")
+        if direction in ("in", "out"):
+            params["direction"] = direction
+            occ.append("coalesce(o.direction, 'in') = %(direction)s")
+        if occ:
+            where.append(
+                "EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = m.sha256 AND "
+                + " AND ".join(occ) + ")"
+            )
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+        if q.strip():
             sql = f"""
-                SELECT m.sha256, m.message_id, m.thread_id, m.subject,
-                       m.from_addr, m.from_name, m.to_addrs, m.date_sent,
-                       m.has_attachments,
+                SELECT m.sha256, m.thread_id, m.subject, m.from_addr, m.from_name,
+                       m.to_addrs, m.date_sent, m.has_attachments,
                        ts_rank(m.fts, websearch_to_tsquery('german', %(q)s)) AS rank,
                        ts_headline('german', coalesce(m.body_text, ''),
                            websearch_to_tsquery('german', %(q)s),
                            'MaxFragments=2, MinWords=5, MaxWords=20, StartSel=<mark>, StopSel=</mark>'
                        ) AS snippet
-                FROM messages m
-                WHERE {where_sql}
+                FROM messages m{where_sql}
                 ORDER BY rank DESC, m.date_sent DESC NULLS LAST
                 LIMIT %(limit)s OFFSET %(offset)s
             """
-            count_sql = f"SELECT count(*) AS c FROM messages m WHERE {where_sql}"
         else:
-            where_sql = (" WHERE " + " AND ".join(where)) if where else ""
             sql = f"""
-                SELECT m.sha256, m.message_id, m.thread_id, m.subject,
-                       m.from_addr, m.from_name, m.to_addrs, m.date_sent,
-                       m.has_attachments,
+                SELECT m.sha256, m.thread_id, m.subject, m.from_addr, m.from_name,
+                       m.to_addrs, m.date_sent, m.has_attachments,
                        left(coalesce(m.body_text, ''), 200) AS snippet
                 FROM messages m{where_sql}
                 ORDER BY m.date_sent DESC NULLS LAST
                 LIMIT %(limit)s OFFSET %(offset)s
             """
-            count_sql = f"SELECT count(*) AS c FROM messages m{where_sql}"
-
         with conn.cursor() as cur:
             cur.execute(sql, params)
             rows = cur.fetchall()
-            cur.execute(count_sql, params)
+            cur.execute(f"SELECT count(*) AS c FROM messages m{where_sql}", params)
             total = cur.fetchone()["c"]
-
-        occ = _occurrences(conn, [r["sha256"] for r in rows])
-
-        # Statistik + Kontoliste fuer Filter
-        with conn.cursor() as cur:
             cur.execute("SELECT count(*) AS c FROM messages")
             stat_messages = cur.fetchone()["c"]
             cur.execute("SELECT count(*) AS c FROM occurrences")
             stat_occ = cur.fetchone()["c"]
-            cur.execute("SELECT DISTINCT account FROM occurrences ORDER BY account")
-            accounts = [r["account"] for r in cur.fetchall()]
 
+        occmap = _occurrences(conn, [r["sha256"] for r in rows])
     for r in rows:
-        r["occurrences"] = occ.get(r["sha256"], [])
+        r["occurrences"] = occmap.get(r["sha256"], [])
 
-    return templates.TemplateResponse(
-        "search.html",
-        {
-            "request": request,
-            "q": q,
-            "account": account,
-            "accounts": accounts,
-            "rows": rows,
-            "page": page,
-            "total": total,
-            "page_size": PAGE_SIZE,
-            "has_next": offset + len(rows) < total,
-            "stat_messages": stat_messages,
-            "stat_occ": stat_occ,
-        },
-    )
+    return templates.TemplateResponse("search.html", {
+        "request": request, "q": q, "account": account, "accounts": accounts,
+        "cross_on": cross_on, "direction": direction,
+        "date_from": date_from, "date_to": date_to,
+        "rows": rows, "page": page, "total": total,
+        "has_next": offset + len(rows) < total,
+        "stat_messages": stat_messages, "stat_occ": stat_occ,
+        "nav": "search",
+    })
 
 
 @app.get("/thread", response_class=HTMLResponse)
@@ -173,9 +195,8 @@ def thread(request: Request, id: str = Query(...)):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT sha256, message_id, thread_id, subject, from_addr,
-                       from_name, to_addrs, cc_addrs, date_sent, has_attachments,
-                       size_bytes, body_text
+                SELECT sha256, message_id, thread_id, subject, from_addr, from_name,
+                       to_addrs, cc_addrs, date_sent, has_attachments, size_bytes, body_text
                 FROM messages WHERE thread_id = %s
                 ORDER BY date_sent ASC NULLS FIRST, created_at ASC
                 """,
@@ -184,26 +205,20 @@ def thread(request: Request, id: str = Query(...)):
             rows = cur.fetchall()
         if not rows:
             raise HTTPException(status_code=404, detail="Thread nicht gefunden")
-        occ = _occurrences(conn, [r["sha256"] for r in rows])
+        occmap = _occurrences(conn, [r["sha256"] for r in rows])
 
-    # Varianten derselben Message-ID markieren
-    mid_counts: dict[str, int] = {}
+    mid_counts = {}
     for r in rows:
         if r["message_id"]:
             mid_counts[r["message_id"]] = mid_counts.get(r["message_id"], 0) + 1
     for r in rows:
-        r["occurrences"] = occ.get(r["sha256"], [])
+        r["occurrences"] = occmap.get(r["sha256"], [])
         r["is_variant"] = bool(r["message_id"]) and mid_counts.get(r["message_id"], 0) > 1
 
-    return templates.TemplateResponse(
-        "thread.html",
-        {
-            "request": request,
-            "rows": rows,
-            "subject": rows[0]["subject"],
-            "thread_id": id,
-        },
-    )
+    return templates.TemplateResponse("thread.html", {
+        "request": request, "rows": rows,
+        "subject": rows[0]["subject"], "thread_id": id, "nav": "",
+    })
 
 
 @app.get("/message/{sha}", response_class=HTMLResponse)
@@ -227,17 +242,275 @@ def message(request: Request, sha: str):
     except FileNotFoundError:
         pass
 
-    return templates.TemplateResponse(
-        "message.html",
-        {
-            "request": request,
-            "m": msg,
-            "occurrences": occ,
-            "attachments": attachments,
-            "headers": msg.get("headers") or [],
-        },
-    )
+    return templates.TemplateResponse("message.html", {
+        "request": request, "m": msg, "occurrences": occ,
+        "attachments": attachments, "headers": msg.get("headers") or [], "nav": "",
+    })
 
+
+# --------------------------------------------------------------------------
+# Postfach-Browser ("nachstellen")
+# --------------------------------------------------------------------------
+
+@app.get("/mailbox", response_class=HTMLResponse)
+def mailbox(
+    request: Request,
+    account: str = Query(""),
+    folder: str = Query(""),
+    asof: str = Query(""),
+    page: int = Query(1, ge=1),
+):
+    assert pool is not None
+    offset = (page - 1) * PAGE_SIZE
+    with pool.connection() as conn:
+        accounts = _distinct_accounts(conn)
+        folders, rows, total = [], [], 0
+        asof_cond = ""
+        params = {}
+        if asof:
+            asof_cond = " AND m.date_sent < (%(asof)s::date + 1)"
+            params["asof"] = asof
+
+        if account:
+            params["account"] = account
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT o.folder, count(DISTINCT o.sha256) AS c
+                    FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
+                    WHERE o.account = %(account)s{asof_cond}
+                    GROUP BY o.folder ORDER BY o.folder
+                    """, params,
+                )
+                folders = cur.fetchall()
+
+        if account and folder:
+            params["folder"] = folder
+            params["limit"] = PAGE_SIZE
+            params["offset"] = offset
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT * FROM (
+                        SELECT DISTINCT ON (m.sha256)
+                            m.sha256, m.thread_id, m.subject, m.from_addr, m.from_name,
+                            m.to_addrs, m.date_sent, m.has_attachments,
+                            coalesce(o.direction, 'in') AS direction
+                        FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
+                        WHERE o.account = %(account)s AND o.folder = %(folder)s{asof_cond}
+                        ORDER BY m.sha256
+                    ) s
+                    ORDER BY s.date_sent DESC NULLS LAST
+                    LIMIT %(limit)s OFFSET %(offset)s
+                    """, params,
+                )
+                rows = cur.fetchall()
+                cur.execute(
+                    f"""
+                    SELECT count(DISTINCT m.sha256) AS c
+                    FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
+                    WHERE o.account = %(account)s AND o.folder = %(folder)s{asof_cond}
+                    """, params,
+                )
+                total = cur.fetchone()["c"]
+
+    return templates.TemplateResponse("mailbox.html", {
+        "request": request, "accounts": accounts, "account": account,
+        "folders": folders, "folder": folder, "asof": asof,
+        "rows": rows, "page": page, "total": total,
+        "has_next": offset + len(rows) < total, "nav": "mailbox",
+    })
+
+
+# --------------------------------------------------------------------------
+# Zeitachse
+# --------------------------------------------------------------------------
+
+@app.get("/timeline", response_class=HTMLResponse)
+def timeline(
+    request: Request,
+    gran: str = Query("month"),
+    account: str = Query(""),
+    date_from: str = Query("", alias="from"),
+    date_to: str = Query("", alias="to"),
+):
+    assert pool is not None
+    if gran not in ("day", "week", "month"):
+        gran = "month"
+    with pool.connection() as conn:
+        accounts = _distinct_accounts(conn)
+        where = ["m.date_sent IS NOT NULL"]
+        params = {"gran": gran}
+        if account:
+            params["account"] = account
+            where.append("o.account = %(account)s")
+        if date_from:
+            params["from"] = date_from
+            where.append("m.date_sent >= %(from)s::date")
+        if date_to:
+            params["to"] = date_to
+            where.append("m.date_sent < (%(to)s::date + 1)")
+        where_sql = " AND ".join(where)
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT date_trunc(%(gran)s, m.date_sent)::date AS bucket,
+                       coalesce(o.direction, 'in') AS direction,
+                       count(DISTINCT o.account || '|' || o.sha256) AS c
+                FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
+                WHERE {where_sql}
+                GROUP BY 1, 2 ORDER BY 1
+                """, params,
+            )
+            agg = cur.fetchall()
+
+    buckets = {}
+    for row in agg:
+        b = buckets.setdefault(row["bucket"], {"in": 0, "out": 0})
+        b[row["direction"]] = row["c"]
+    series = []
+    for start in sorted(buckets):
+        inc, out = buckets[start]["in"], buckets[start]["out"]
+        end = _bucket_end(start, gran)
+        series.append({
+            "start": start, "end": end, "in": inc, "out": out,
+            "total": inc + out,
+        })
+    max_total = max((s["total"] for s in series), default=0)
+    sum_in = sum(s["in"] for s in series)
+    sum_out = sum(s["out"] for s in series)
+
+    return templates.TemplateResponse("timeline.html", {
+        "request": request, "series": series, "max_total": max_total or 1,
+        "gran": gran, "account": account, "accounts": accounts,
+        "date_from": date_from, "date_to": date_to,
+        "sum_in": sum_in, "sum_out": sum_out, "nav": "timeline",
+    })
+
+
+# --------------------------------------------------------------------------
+# Einstellungen / Konten
+# --------------------------------------------------------------------------
+
+def _parse_folders(text: str):
+    text = (text or "").strip()
+    if not text or text.upper() == "ALL":
+        return "ALL"
+    parts = [p.strip() for p in text.replace("\n", ",").split(",")]
+    return [p for p in parts if p]
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings(request: Request, msg: str = Query("")):
+    assert pool is not None
+    with pool.connection() as conn:
+        accounts = db.list_accounts(conn)
+        poll_interval = db.get_setting(conn, "poll_interval", "300")
+        cross_default = _as_bool(db.get_setting(conn, "search_cross_account", "1"))
+    for a in accounts:
+        f = a.get("folders")
+        a["folders_display"] = "ALL" if (f == "ALL" or f is None) else ", ".join(f)
+        a["exclude_display"] = ", ".join(a.get("exclude_folders") or [])
+    return templates.TemplateResponse("settings.html", {
+        "request": request, "accounts": accounts, "poll_interval": poll_interval,
+        "cross_default": cross_default, "crypto_ok": crypto.available(),
+        "msg": msg, "nav": "settings",
+    })
+
+
+@app.post("/settings/global")
+def settings_global(
+    poll_interval: int = Form(300),
+    search_cross_account: str = Form(""),
+):
+    assert pool is not None
+    with pool.connection() as conn:
+        db.set_setting(conn, "poll_interval", max(30, int(poll_interval)))
+        db.set_setting(conn, "search_cross_account",
+                       "1" if _as_bool(search_cross_account) else "0")
+    return RedirectResponse("/settings?msg=Einstellungen+gespeichert", status_code=303)
+
+
+@app.post("/settings/account")
+def settings_account(
+    id: str = Form(""),
+    name: str = Form(...),
+    host: str = Form(...),
+    port: int = Form(993),
+    ssl: str = Form(""),
+    username: str = Form(...),
+    address: str = Form(""),
+    password: str = Form(""),
+    folders: str = Form("ALL"),
+    exclude_folders: str = Form(""),
+    enabled: str = Form(""),
+):
+    assert pool is not None
+    data = {
+        "name": name.strip(), "host": host.strip(), "port": int(port),
+        "ssl": _as_bool(ssl), "username": username.strip(),
+        "address": address.strip() or None,
+        "folders": _parse_folders(folders),
+        "exclude_folders": _parse_folders(exclude_folders) if exclude_folders.strip() else [],
+        "enabled": _as_bool(enabled),
+    }
+    if isinstance(data["exclude_folders"], str):  # "ALL" ergibt hier keinen Sinn
+        data["exclude_folders"] = []
+    with pool.connection() as conn:
+        if id.strip():
+            set_pw = bool(password)
+            if set_pw:
+                data["password_enc"] = crypto.encrypt(password)
+            db.update_account(conn, int(id), data, set_password=set_pw)
+            text = "Konto+aktualisiert"
+        else:
+            if not password:
+                return RedirectResponse(
+                    "/settings?msg=Passwort+fehlt+beim+Anlegen", status_code=303)
+            data["password_enc"] = crypto.encrypt(password)
+            db.insert_account(conn, data)
+            text = "Konto+angelegt"
+    return RedirectResponse(f"/settings?msg={text}", status_code=303)
+
+
+@app.post("/settings/account/{account_id}/delete")
+def settings_account_delete(account_id: int):
+    assert pool is not None
+    with pool.connection() as conn:
+        db.delete_account(conn, account_id)
+    return RedirectResponse("/settings?msg=Konto+geloescht", status_code=303)
+
+
+@app.post("/settings/account/{account_id}/test")
+def settings_account_test(account_id: int):
+    assert pool is not None
+    with pool.connection() as conn:
+        acc = db.get_account(conn, account_id)
+    if not acc:
+        raise HTTPException(status_code=404, detail="Konto nicht gefunden")
+    try:
+        pw = crypto.decrypt(acc["password_enc"])
+        if acc["ssl"]:
+            imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=10)
+        else:
+            imap = imaplib.IMAP4(acc["host"], acc["port"], timeout=10)
+        try:
+            imap.login(acc["username"], pw)
+            typ, _ = imap.list()
+            ok = typ == "OK"
+        finally:
+            try:
+                imap.logout()
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": ok, "msg": "Login erfolgreich" if ok else "Login fehlgeschlagen"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": str(exc)}
+
+
+# --------------------------------------------------------------------------
+# Rohdaten / Anhaenge / Health
+# --------------------------------------------------------------------------
 
 @app.get("/raw/{sha}")
 def raw(sha: str):
@@ -251,11 +524,8 @@ def raw(sha: str):
         data = storage.read_raw(row["raw_path"])
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Rohdatei fehlt")
-    return Response(
-        content=data,
-        media_type="message/rfc822",
-        headers={"Content-Disposition": f'attachment; filename="{sha}.eml"'},
-    )
+    return Response(content=data, media_type="message/rfc822",
+                    headers={"Content-Disposition": f'attachment; filename="{sha}.eml"'})
 
 
 @app.get("/attachment/{sha}/{idx}")
@@ -275,11 +545,8 @@ def attachment(sha: str, idx: int):
         if a_idx == idx:
             payload = part.get_payload(decode=True) or b""
             safe = (filename or f"anhang-{idx}").replace('"', "")
-            return Response(
-                content=payload,
-                media_type=ctype or "application/octet-stream",
-                headers={"Content-Disposition": f'attachment; filename="{safe}"'},
-            )
+            return Response(content=payload, media_type=ctype or "application/octet-stream",
+                            headers={"Content-Disposition": f'attachment; filename="{safe}"'})
     raise HTTPException(status_code=404, detail="Anhang nicht gefunden")
 
 

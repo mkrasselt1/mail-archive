@@ -53,6 +53,33 @@ CREATE TABLE IF NOT EXISTS occurrences (
 CREATE INDEX IF NOT EXISTS idx_occurrences_sha     ON occurrences (sha256);
 CREATE INDEX IF NOT EXISTS idx_occurrences_account ON occurrences (account, folder);
 
+-- Richtung je Fundstelle: 'in' (eingehend) | 'out' (ausgehend). Fuer Zeitachse.
+ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS direction TEXT;
+
+-- Konten werden in der DB verwaltet (Web-UI). accounts.yml wird beim ersten
+-- Start einmalig importiert, falls diese Tabelle noch leer ist.
+CREATE TABLE IF NOT EXISTS accounts (
+    id              BIGSERIAL PRIMARY KEY,
+    name            TEXT UNIQUE NOT NULL,
+    host            TEXT NOT NULL,
+    port            INTEGER NOT NULL DEFAULT 993,
+    ssl             BOOLEAN NOT NULL DEFAULT TRUE,
+    username        TEXT NOT NULL,
+    address         TEXT,                          -- eigene Mailadresse (Richtungserkennung)
+    password_enc    TEXT,                          -- 'enc:...' oder 'plain:...'
+    folders         JSONB NOT NULL DEFAULT '"ALL"'::jsonb,
+    exclude_folders JSONB NOT NULL DEFAULT '[]'::jsonb,
+    enabled         BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Globale Einstellungen (poll_interval, Such-Standard ...).
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
 -- Inkrementeller IMAP-Sync-Zustand pro Konto/Ordner.
 CREATE TABLE IF NOT EXISTS sync_state (
     account     TEXT NOT NULL,
