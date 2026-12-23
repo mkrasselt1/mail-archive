@@ -1,0 +1,64 @@
+-- Mail-Archive Schema
+-- Alle Statements sind idempotent (IF NOT EXISTS) und werden beim Start der
+-- Dienste ausgefuehrt. Statements werden per Semikolon getrennt.
+
+CREATE TABLE IF NOT EXISTS messages (
+    id               BIGSERIAL PRIMARY KEY,
+    sha256           TEXT UNIQUE NOT NULL,          -- Inhalts-Hash der Rohbytes = echte Dedup
+    message_id       TEXT,                          -- RFC Message-ID (kann bei Varianten mehrfach vorkommen)
+    thread_id        TEXT NOT NULL,                 -- berechneter Thread-/Verlaufsschluessel
+    subject          TEXT,
+    from_addr        TEXT,
+    from_name        TEXT,
+    to_addrs         TEXT,
+    cc_addrs         TEXT,
+    date_sent        TIMESTAMPTZ,
+    size_bytes       INTEGER,
+    has_attachments  BOOLEAN NOT NULL DEFAULT FALSE,
+    attachment_names TEXT,
+    body_text        TEXT,
+    headers          JSONB,
+    raw_path         TEXT NOT NULL,                 -- Pfad der .eml im Store (relativ)
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    fts tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector('german', coalesce(subject, '')), 'A') ||
+        setweight(to_tsvector('german',
+            coalesce(from_addr, '') || ' ' || coalesce(from_name, '') || ' ' ||
+            coalesce(to_addrs, '') || ' ' || coalesce(cc_addrs, '')), 'B') ||
+        setweight(to_tsvector('german', coalesce(attachment_names, '')), 'C') ||
+        setweight(to_tsvector('german', coalesce(body_text, '')), 'D')
+    ) STORED
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_fts        ON messages USING GIN (fts);
+CREATE INDEX IF NOT EXISTS idx_messages_thread     ON messages (thread_id);
+CREATE INDEX IF NOT EXISTS idx_messages_message_id ON messages (message_id);
+CREATE INDEX IF NOT EXISTS idx_messages_date       ON messages (date_sent DESC);
+
+-- Fundstellen: jede Mail kann in mehreren Konten/Ordnern auftauchen.
+-- Identische Bytes werden nur einmal in messages gespeichert, aber jede
+-- Fundstelle hier vermerkt -> "in welchen Konten/Ordnern gefunden".
+CREATE TABLE IF NOT EXISTS occurrences (
+    id           BIGSERIAL PRIMARY KEY,
+    sha256       TEXT NOT NULL REFERENCES messages(sha256) ON DELETE CASCADE,
+    account      TEXT NOT NULL,
+    folder       TEXT NOT NULL,
+    source       TEXT NOT NULL,                     -- 'imap' | 'journal'
+    uid          TEXT NOT NULL DEFAULT '',
+    internaldate TIMESTAMPTZ,
+    seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (sha256, account, folder, uid)
+);
+
+CREATE INDEX IF NOT EXISTS idx_occurrences_sha     ON occurrences (sha256);
+CREATE INDEX IF NOT EXISTS idx_occurrences_account ON occurrences (account, folder);
+
+-- Inkrementeller IMAP-Sync-Zustand pro Konto/Ordner.
+CREATE TABLE IF NOT EXISTS sync_state (
+    account     TEXT NOT NULL,
+    folder      TEXT NOT NULL,
+    uidvalidity BIGINT,
+    last_uid    BIGINT NOT NULL DEFAULT 0,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (account, folder)
+);

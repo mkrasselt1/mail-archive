@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Mail-Archiv{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+    <a class="brand" href="/">📬 Mail-Archiv</a>
+    <form class="searchform" action="/" method="get">
+        <input type="search" name="q" value="{{ q|default('', true) }}"
+               placeholder="Volltextsuche (Betreff, Absender, Text, Anhangsname)…" autofocus>
+        {% if account %}<input type="hidden" name="account" value="{{ account }}">{% endif %}
+        <button type="submit">Suchen</button>
+    </form>
+</header>
+<main>
+    {% block content %}{% endblock %}
+</main>
+<footer class="foot">
+    Read-only Archiv · nur lesen, nie ändern
+</footer>
+</body>
+</html>

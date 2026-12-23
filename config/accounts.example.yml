@@ -1,0 +1,34 @@
+# Kopiere diese Datei nach config/accounts.yml und passe sie an.
+# accounts.yml steht in .gitignore und sollte NICHT eingecheckt werden.
+
+# Intervall zwischen zwei IMAP-Durchlaeufen (Sekunden).
+poll_interval: 300
+
+accounts:
+  # --- Beispiel 1: Gmail / Google Mail ---
+  - name: eric-gmail            # frei waehlbarer, eindeutiger Name (erscheint im UI)
+    host: imap.gmail.com
+    port: 993
+    ssl: true
+    username: deineadresse@googlemail.com
+    # Passwort NICHT hier im Klartext, sondern als Umgebungsvariable in .env:
+    password_env: IMAP_ERIC_GMAIL
+    # Fuer Gmail: ein App-Passwort erzeugen (nicht das normale Passwort).
+    folders: ["ALL"]            # ALL = alle Ordner automatisch
+    exclude_folders:
+      - "[Gmail]/Spam"
+      - "[Gmail]/Papierkorb"
+      - "[Gmail]/Trash"
+
+  # --- Beispiel 2: beliebiger IMAP-Anbieter, nur bestimmte Ordner ---
+  - name: arbeit
+    host: imap.example.com
+    port: 993
+    ssl: true
+    username: eric@example.com
+    password_env: IMAP_ARBEIT
+    folders:
+      - "INBOX"
+      - "Gesendet"
+      - "Archiv"
+    exclude_folders: []

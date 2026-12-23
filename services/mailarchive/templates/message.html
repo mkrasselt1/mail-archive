@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ m.subject or "(kein Betreff)" }}{% endblock %}
+{% block content %}
+<a class="back" href="javascript:history.back()">← zurück</a>
+<h1 class="msgtitle">{{ m.subject or "(kein Betreff)" }}</h1>
+
+<table class="headertab">
+    <tr><th>Von</th><td>{{ m.from_name }} &lt;{{ m.from_addr }}&gt;</td></tr>
+    <tr><th>An</th><td>{{ m.to_addrs }}</td></tr>
+    {% if m.cc_addrs %}<tr><th>Cc</th><td>{{ m.cc_addrs }}</td></tr>{% endif %}
+    <tr><th>Datum</th><td>{{ m.date_sent|dt }}</td></tr>
+    <tr><th>Message-ID</th><td class="mono">{{ m.message_id }}</td></tr>
+    <tr><th>Größe</th><td>{{ m.size_bytes }} Bytes</td></tr>
+    <tr><th>SHA-256</th><td class="mono">{{ m.sha256 }}</td></tr>
+</table>
+
+<div class="occ block">
+    <strong>Gefunden in:</strong>
+    {% for o in occurrences %}
+        <span class="badge {{ o.source }}">{{ o.account }}/{{ o.folder }}
+            {%- if o.uid %} (UID {{ o.uid }}){% endif %}</span>
+    {% endfor %}
+    <a class="threadlink" href="/thread?id={{ m.thread_id|urlencode }}">Ganzen Verlauf anzeigen</a>
+</div>
+
+{% if attachments %}
+<div class="attachments block">
+    <strong>Anhänge:</strong>
+    <ul>
+        {% for a in attachments %}
+        <li><a href="/attachment/{{ m.sha256 }}/{{ a.index }}">{{ a.filename }}</a>
+            <span class="muted">({{ a.content_type }})</span></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+<div class="actions block">
+    <a class="btn" href="/raw/{{ m.sha256 }}">Rohmail herunterladen (.eml)</a>
+</div>
+
+<h2>Inhalt</h2>
+<pre class="msgbody">{{ m.body_text or "(kein Textinhalt extrahiert)" }}</pre>
+
+<details class="rawheaders">
+    <summary>Alle Header anzeigen</summary>
+    <table class="headertab">
+        {% for k, v in headers %}
+        <tr><th>{{ k }}</th><td class="mono">{{ v }}</td></tr>
+        {% endfor %}
+    </table>
+</details>
+{% endblock %}

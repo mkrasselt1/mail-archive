@@ -1,0 +1,7 @@
+psycopg[binary]==3.2.3
+psycopg-pool==3.2.4
+PyYAML==6.0.2
+aiosmtpd==1.4.6
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+jinja2==3.1.4

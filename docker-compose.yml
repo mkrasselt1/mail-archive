@@ -1,0 +1,72 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mailarchive
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailarchive}
+      POSTGRES_DB: mailarchive
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailarchive"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  fetcher:
+    build: ./services
+    command: python -m mailarchive.fetcher
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      CONFIG_PATH: /config/accounts.yml
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+    volumes:
+      - ./config:/config:ro
+      - maildata:/data/store
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  journal:
+    build: ./services
+    command: python -m mailarchive.journal
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      JOURNAL_PORT: "8025"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - maildata:/data/store
+    # Nur lokal erreichbar! Nicht ins Internet stellen (kein Auth).
+    ports:
+      - "127.0.0.1:8025:8025"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./services
+    command: uvicorn mailarchive.web:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      # Store nur lesend -> UI kann das Archiv nicht veraendern.
+      - maildata:/data/store:ro
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  maildata:

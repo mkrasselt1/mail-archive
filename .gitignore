@@ -1,0 +1,13 @@
+# Geheimnisse / lokale Konfiguration
+.env
+config/accounts.yml
+
+# lokaler Store, falls jemand ihn ins Projektverzeichnis legt
+store/
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
