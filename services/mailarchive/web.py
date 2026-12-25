@@ -434,6 +434,18 @@ def _parse_folders(text: str):
     return [p for p in parts if p]
 
 
+def _parse_aliases(text: str) -> list[str]:
+    """Adressen/Wildcards aus Komma-/Zeilen-/Leerzeichen-Liste, klein, dedupliziert."""
+    raw = (text or "").replace("\n", ",").replace(" ", ",")
+    out, seen = [], set()
+    for p in raw.split(","):
+        p = p.strip().lower()
+        if p and p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request, msg: str = Query("")):
     assert pool is not None
@@ -445,6 +457,7 @@ def settings(request: Request, msg: str = Query("")):
         f = a.get("folders")
         a["folders_display"] = "ALL" if (f == "ALL" or f is None) else ", ".join(f)
         a["exclude_display"] = ", ".join(a.get("exclude_folders") or [])
+        a["aliases_display"] = ", ".join(a.get("aliases") or [])
     return templates.TemplateResponse("settings.html", {
         "request": request, "accounts": accounts, "poll_interval": poll_interval,
         "cross_default": cross_default, "crypto_ok": crypto.available(),
@@ -477,6 +490,7 @@ def settings_account(
     password: str = Form(""),
     folders: str = Form("ALL"),
     exclude_folders: str = Form(""),
+    aliases: str = Form(""),
     enabled: str = Form(""),
 ):
     assert pool is not None
@@ -486,6 +500,7 @@ def settings_account(
         "address": address.strip() or None,
         "folders": _parse_folders(folders),
         "exclude_folders": _parse_folders(exclude_folders) if exclude_folders.strip() else [],
+        "aliases": _parse_aliases(aliases),
         "enabled": _as_bool(enabled),
     }
     if isinstance(data["exclude_folders"], str):  # "ALL" ergibt hier keinen Sinn
@@ -604,6 +619,45 @@ def settings_reindex_attachments():
 @app.get("/settings/reindex-status")
 def settings_reindex_status():
     return dict(_reindex_status)
+
+
+_dir_lock = threading.Lock()
+_dir_status = {"running": False, "done": 0, "total": 0, "changed": 0}
+
+
+def _direction_worker():
+    conn = db.connect()
+    try:
+        from . import ingest
+        res = ingest.recompute_directions(conn, status=_dir_status)
+        _dir_status["changed"] = res["changed"]
+    except Exception:  # noqa: BLE001
+        log.exception("Richtungs-Neuberechnung fehlgeschlagen")
+    finally:
+        conn.close()
+        _dir_status["running"] = False
+
+
+@app.post("/settings/recompute-directions")
+def settings_recompute_directions():
+    assert pool is not None
+    with _dir_lock:
+        if _dir_status["running"]:
+            return {"ok": False, "running": True,
+                    "msg": f"Läuft bereits ({_dir_status['done']}/{_dir_status['total']})."}
+        with pool.connection() as conn:
+            total = db.count_occurrences(conn)
+        if total == 0:
+            return {"ok": True, "running": False, "msg": "Keine Nachrichten vorhanden."}
+        _dir_status.update(running=True, done=0, total=total, changed=0)
+        threading.Thread(target=_direction_worker, daemon=True).start()
+    return {"ok": True, "running": True,
+            "msg": f"Richtungen für {total} Fundstelle(n) werden neu berechnet – läuft im Hintergrund."}
+
+
+@app.get("/settings/recompute-directions-status")
+def settings_recompute_directions_status():
+    return dict(_dir_status)
 
 
 # --------------------------------------------------------------------------

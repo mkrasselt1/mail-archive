@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-from . import config, crypto, db
+from . import config, crypto, db, parsing
 from .ingest import ingest_raw
 
 logging.basicConfig(
@@ -77,7 +77,7 @@ def _internaldate(resp_bytes) -> datetime.datetime | None:
 
 
 def fetch_folder(conn, imap, account_name: str, folder: str,
-                 own_addresses: set) -> int:
+                 own_addresses) -> int:
     typ, _ = imap.select(f'"{folder}"', readonly=True)  # EXAMINE
     if typ != "OK":
         log.warning("Ordner %s/%s nicht waehlbar", account_name, folder)
@@ -128,10 +128,10 @@ def fetch_account(conn, account: dict) -> None:
     host = account["host"]
     port = int(account.get("port", 993))
     use_ssl = account.get("ssl", True)
-    own = {a for a in (
-        (account.get("address") or "").strip().lower(),
-        (account.get("username") or "").strip().lower(),
-    ) if a}
+    own = parsing.compile_own_matcher(
+        [account.get("address"), account.get("username")],
+        account.get("aliases"),
+    )
     log.info("Konto %s: verbinde %s:%s", name, host, port)
 
     imap = (imaplib.IMAP4_SSL(host, port) if use_ssl
@@ -168,6 +168,7 @@ def _account_row_to_dict(row: dict) -> dict:
         "password": crypto.decrypt(row.get("password_enc")),
         "folders": folders,
         "exclude_folders": row.get("exclude_folders") or [],
+        "aliases": row.get("aliases") or [],
     }
 
 
@@ -199,6 +200,7 @@ def import_yaml_once(conn) -> None:
             "password_enc": crypto.encrypt(pw),
             "folders": folders,
             "exclude_folders": acc.get("exclude_folders", []),
+            "aliases": acc.get("aliases", []),
             "enabled": True,
         })
     if cfg.get("poll_interval"):

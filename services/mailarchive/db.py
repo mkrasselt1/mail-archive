@@ -228,6 +228,30 @@ def set_attachment_text(conn, sha: str, text: str | None) -> None:
         )
 
 
+def occurrences_for_direction(conn) -> list[dict]:
+    """Alle Fundstellen mit Absender/Ordner/Quelle fuer die Richtungs-Neuberechnung."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT o.id, o.account, o.folder, o.source, o.direction, "
+            "m.from_addr FROM occurrences o JOIN messages m ON m.sha256 = o.sha256"
+        )
+        return cur.fetchall()
+
+
+def set_direction(conn, occ_id: int, direction: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE occurrences SET direction = %s WHERE id = %s",
+            (direction, occ_id),
+        )
+
+
+def count_occurrences(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS c FROM occurrences")
+        return cur.fetchone()["c"]
+
+
 def add_occurrence(conn, sha, account, folder, source, uid="",
                    internaldate=None, direction=None):
     with conn.cursor() as cur:
@@ -296,16 +320,18 @@ def insert_account(conn, data: dict) -> int:
             """
             INSERT INTO accounts
                 (name, host, port, ssl, username, address, password_enc,
-                 folders, exclude_folders, enabled)
+                 folders, exclude_folders, aliases, enabled)
             VALUES
                 (%(name)s, %(host)s, %(port)s, %(ssl)s, %(username)s, %(address)s,
-                 %(password_enc)s, %(folders)s, %(exclude_folders)s, %(enabled)s)
+                 %(password_enc)s, %(folders)s, %(exclude_folders)s, %(aliases)s,
+                 %(enabled)s)
             RETURNING id
             """,
             {
                 **data,
                 "folders": Json(data.get("folders", "ALL")),
                 "exclude_folders": Json(data.get("exclude_folders", [])),
+                "aliases": Json(data.get("aliases", [])),
             },
         )
         return cur.fetchone()["id"]
@@ -316,6 +342,7 @@ def update_account(conn, account_id: int, data: dict, set_password: bool) -> Non
         "name = %(name)s", "host = %(host)s", "port = %(port)s", "ssl = %(ssl)s",
         "username = %(username)s", "address = %(address)s",
         "folders = %(folders)s", "exclude_folders = %(exclude_folders)s",
+        "aliases = %(aliases)s",
         "enabled = %(enabled)s", "updated_at = now()",
     ]
     params = {
@@ -323,6 +350,7 @@ def update_account(conn, account_id: int, data: dict, set_password: bool) -> Non
         "id": account_id,
         "folders": Json(data.get("folders", "ALL")),
         "exclude_folders": Json(data.get("exclude_folders", [])),
+        "aliases": Json(data.get("aliases", [])),
     }
     if set_password:
         fields.append("password_enc = %(password_enc)s")

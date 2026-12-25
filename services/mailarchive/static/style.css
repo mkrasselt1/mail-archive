@@ -242,3 +242,6 @@ main { max-width: 950px; margin: 0 auto; padding: 1rem; }
 .foldertree .depth-3 > a, .foldertree .depth-3 > .group { padding-left: 3.2rem; }
 .foldertree .depth-4 > a, .foldertree .depth-4 > .group { padding-left: 4.1rem; }
 .foldertree .depth-5 > a, .foldertree .depth-5 > .group { padding-left: 5rem; }
+
+.accrow label.wide { flex: 1 1 100%; }
+.accrow label.wide input { width: 100%; }

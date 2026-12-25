@@ -50,3 +50,39 @@ def reindex_attachments(conn) -> dict:
             failed += 1
     log.info("Anhang-Reindex fertig: %d verarbeitet, %d Fehler.", done, failed)
     return {"total": len(rows), "done": done, "failed": failed}
+
+
+def build_account_matchers(conn) -> dict:
+    """is_own-Matcher je Kontoname (feste Adressen + Aliasse/Wildcards)."""
+    matchers = {}
+    for a in db.list_accounts(conn):
+        matchers[a["name"]] = parsing.compile_own_matcher(
+            [a.get("address"), a.get("username")], a.get("aliases"),
+        )
+    return matchers
+
+
+def recompute_directions(conn, status: dict | None = None) -> dict:
+    """Berechnet die Richtung (ein-/ausgehend) aller Fundstellen neu.
+
+    Nutzt die aktuellen Konto-Adressen inkl. Aliasse/Wildcards. Sinnvoll nach
+    dem Aendern der Aliasse, damit auch der Bestand (und die Zeitachse) stimmt.
+    """
+    matchers = build_account_matchers(conn)
+    rows = db.occurrences_for_direction(conn)
+    if status is not None:
+        status["total"] = len(rows)
+    done = changed = 0
+    for row in rows:
+        is_own = matchers.get(row["account"])
+        new_dir = parsing.classify_direction(
+            row["from_addr"], row["folder"], is_own, row["source"]
+        )
+        if new_dir != row["direction"]:
+            db.set_direction(conn, row["id"], new_dir)
+            changed += 1
+        done += 1
+        if status is not None:
+            status["done"] = done
+    log.info("Richtungs-Neuberechnung: %d geprueft, %d geaendert.", done, changed)
+    return {"total": len(rows), "done": done, "changed": changed}

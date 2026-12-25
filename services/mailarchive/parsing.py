@@ -25,19 +25,73 @@ _SENT_FOLDER_RE = re.compile(
 )
 
 
-def classify_direction(from_addr, folder, own_addresses, source) -> str:
+def _normalize_address(addr: str) -> str:
+    """Adresse normalisieren: klein, Plus-Adressierung (local+tag@dom) entfernt."""
+    a = (addr or "").strip().lower()
+    if "@" in a and "+" in a.split("@", 1)[0]:
+        local, _, domain = a.partition("@")
+        a = local.split("+", 1)[0] + "@" + domain
+    return a
+
+
+def compile_own_matcher(addresses, aliases=None):
+    """Baut eine Funktion is_own(addr)->bool fuer die Richtungserkennung.
+
+    - `addresses`: feste eigene Adressen (Konto-Adresse, Benutzername).
+    - `aliases`: zusaetzliche Adressen oder Wildcard-Muster. `*` steht fuer
+      beliebig viele Zeichen, `?` fuer eins, z. B. `*@meinefirma.de` (ganze
+      Domain) oder `michael+*@gmail.com`. Plus-Adressierung wird zusaetzlich
+      automatisch normalisiert, sodass `name+egal@dom` zu `name@dom` zaehlt.
+    """
+    exact: set[str] = set()
+    for a in addresses or []:
+        if a and a.strip():
+            exact.add(a.strip().lower())
+            exact.add(_normalize_address(a))
+    regexes = []
+    for pat in aliases or []:
+        p = (pat or "").strip().lower()
+        if not p:
+            continue
+        if "*" in p or "?" in p:
+            rx = "^" + re.escape(p).replace(r"\*", ".*").replace(r"\?", ".") + "$"
+            regexes.append(re.compile(rx))
+        else:
+            exact.add(p)
+            exact.add(_normalize_address(p))
+
+    def is_own(addr: str) -> bool:
+        raw = (addr or "").strip().lower()
+        if not raw:
+            return False
+        norm = _normalize_address(raw)
+        if raw in exact or norm in exact:
+            return True
+        return any(r.match(raw) or r.match(norm) for r in regexes)
+
+    return is_own
+
+
+def classify_direction(from_addr, folder, own, source) -> str:
     """'out' (ausgehend) oder 'in' (eingehend) fuer eine Fundstelle.
 
     - Journal-Kopien sind immer ausgehend.
-    - Stammt die Mail von einer eigenen Adresse -> ausgehend.
+    - Stammt die Mail von einer eigenen Adresse/Alias/Wildcard -> ausgehend.
     - Liegt sie in einem Gesendet-Ordner -> ausgehend.
     - Sonst eingehend.
+
+    `own` darf eine Menge fester Adressen oder eine is_own-Funktion
+    (siehe compile_own_matcher) sein.
     """
     if source == "journal":
         return "out"
     fa = (from_addr or "").strip().lower()
-    if fa and own_addresses and fa in own_addresses:
-        return "out"
+    if fa:
+        if callable(own):
+            if own(fa):
+                return "out"
+        elif own and fa in own:
+            return "out"
     if folder and _SENT_FOLDER_RE.search(folder):
         return "out"
     return "in"

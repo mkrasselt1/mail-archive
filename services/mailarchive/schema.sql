@@ -100,10 +100,14 @@ CREATE TABLE IF NOT EXISTS accounts (
     password_enc    TEXT,                          -- 'enc:...' oder 'plain:...'
     folders         JSONB NOT NULL DEFAULT '"ALL"'::jsonb,
     exclude_folders JSONB NOT NULL DEFAULT '[]'::jsonb,
+    aliases         JSONB NOT NULL DEFAULT '[]'::jsonb,  -- eigene Adressen/Wildcards (Richtung)
     enabled         BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Eigene Adressen/Aliasse (Wildcards) pro Konto (Bestands-Migration).
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS aliases JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 -- Globale Einstellungen (poll_interval, Such-Standard ...).
 CREATE TABLE IF NOT EXISTS settings (

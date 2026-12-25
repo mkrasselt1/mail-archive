@@ -91,6 +91,15 @@ sind inkrementell (nur neue UIDs).
 - **„Verbindung testen"** prüft Host/Login direkt per IMAP.
 - **Eigene Adresse** pro Konto eintragen – daraus wird für die Zeitachse
   erkannt, ob eine Mail ein- oder ausgehend ist.
+- **Eigene Adressen / Aliasse (Wildcards):** zusätzliche Adressen, unter denen du
+  Mail empfängst/sendest (Aliasse, weitergeleitete Adressen, ganze Domains).
+  `*` steht für beliebig viele Zeichen, `?` für eins – z. B. `*@meinefirma.de`
+  (ganze Domain), `info@firma.de`, `michael+*@gmail.com`. Plus-Adressierung
+  (`name+tag@dom`) wird zusätzlich automatisch als `name@dom` erkannt. Stammt
+  eine Mail von einer dieser Adressen, gilt sie als **ausgehend**.
+- **„↔ Richtungen neu berechnen"** rechnet die ein-/ausgehend-Zuordnung des
+  gesamten Bestands mit den aktuellen Aliassen neu – nach dem Ändern der
+  Aliasse ausführen, damit auch die Zeitachse stimmt.
 - **Ordner:** `ALL` (alle) oder eine Liste wie `INBOX, Gesendet`; dazu optional
   auszuschließende Ordner (z. B. `[Gmail]/Spam`).
 - Passwörter werden mit `CONFIG_SECRET` verschlüsselt in der DB abgelegt.
