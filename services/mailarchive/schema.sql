@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS occurrences (
     uid          TEXT NOT NULL DEFAULT '',
     internaldate TIMESTAMPTZ,
     seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),   -- erstmals archiviert
-    vanished_at    TIMESTAMPTZ,                         -- NULL = noch auf der Quelle; sonst: seit dann dort weg
+    vanished_at    TIMESTAMPTZ,                         -- NULL = noch auf der Quelle, sonst dort weg seit
     vanished_run_id BIGINT,                             -- Abruf, der das Verschwinden erkannt hat
     UNIQUE (sha256, account, folder, uid)
 );

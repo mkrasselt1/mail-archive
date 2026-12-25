@@ -74,6 +74,16 @@ def _split_statements(sql: str) -> list[str]:
             buf.append(c)
             i += 1
             continue
+        if c == "-" and i + 1 < n and s[i + 1] == "-":
+            # Inline-Kommentar (-- ...): bis Zeilenende ueberspringen, damit ein
+            # Semikolon im Kommentar kein Statement zerschneidet.
+            nl = s.find("\n", i)
+            if nl == -1:
+                i = n
+            else:
+                buf.append("\n")
+                i = nl + 1
+            continue
         if c == "$":
             m = re.match(r"\$[A-Za-z0-9_]*\$", s[i:])
             if m:
