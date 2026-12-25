@@ -508,6 +508,22 @@ def settings_account_test(account_id: int):
         return {"ok": False, "msg": str(exc)}
 
 
+@app.post("/settings/fetch-now")
+def settings_fetch_now():
+    """Stoesst sofort einen IMAP-Abruf an (weckt den Fetcher per NOTIFY)."""
+    assert pool is not None
+    with pool.connection() as conn:
+        active = db.list_accounts(conn, only_enabled=True)
+        if not active:
+            return {"ok": False,
+                    "msg": "Keine aktiven Konten – erst ein Konto anlegen/aktivieren."}
+        db.request_fetch(conn)
+    n = len(active)
+    return {"ok": True,
+            "msg": f"Sofort-Abruf für {n} aktive(s) Konto(en) angestoßen. "
+                   f"Der Fetcher läuft im Hintergrund – Treffer erscheinen in der Suche."}
+
+
 # --------------------------------------------------------------------------
 # Rohdaten / Anhaenge / Health
 # --------------------------------------------------------------------------

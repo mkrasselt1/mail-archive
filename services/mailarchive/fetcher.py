@@ -209,6 +209,7 @@ def main() -> None:
     conn = db.connect()
     db.init_schema(conn)
     import_yaml_once(conn)
+    db.listen_fetch(conn)
     log.info("Fetcher gestartet.")
     run_once = os.environ.get("RUN_ONCE", "").lower() in ("1", "true", "yes")
     while True:
@@ -224,8 +225,9 @@ def main() -> None:
             break
         interval = int(db.get_setting(conn, "poll_interval",
                                       os.environ.get("POLL_INTERVAL", "300")))
-        log.info("Durchlauf fertig, warte %ds.", interval)
-        time.sleep(interval)
+        log.info("Durchlauf fertig, warte bis zu %ds (oder Sofort-Abruf).", interval)
+        if db.wait_for_fetch(conn, interval):
+            log.info("Sofort-Abruf angefordert, starte Durchlauf.")
 
 
 if __name__ == "__main__":

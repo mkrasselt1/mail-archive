@@ -27,6 +27,12 @@ def connect(retries: int = 30, delay: float = 2.0) -> psycopg.Connection:
     raise RuntimeError(f"Keine DB-Verbindung: {last_err}")
 
 
+# Konstanter Schluessel fuer den Schema-Advisory-Lock. Stellt sicher, dass
+# beim gleichzeitigen Start von web/fetcher/journal immer nur ein Dienst das
+# Schema anlegt (sonst Race: "type messages already exists").
+_SCHEMA_LOCK_KEY = 48213571
+
+
 def init_schema(conn: psycopg.Connection) -> None:
     sql = resources.files("mailarchive").joinpath("schema.sql").read_text(
         encoding="utf-8"
@@ -36,10 +42,51 @@ def init_schema(conn: psycopg.Connection) -> None:
     cleaned = "\n".join(
         line for line in sql.splitlines() if not line.lstrip().startswith("--")
     )
+    statements = [s for s in (st.strip() for st in cleaned.split(";")) if s]
     with conn.cursor() as cur:
-        for stmt in cleaned.split(";"):
-            if stmt.strip():
-                cur.execute(stmt)
+        # Nur ein Dienst darf das Schema gleichzeitig initialisieren.
+        cur.execute("SELECT pg_advisory_lock(%s)", (_SCHEMA_LOCK_KEY,))
+        try:
+            for stmt in statements:
+                try:
+                    cur.execute(stmt)
+                except (
+                    psycopg.errors.DuplicateTable,
+                    psycopg.errors.DuplicateObject,
+                    psycopg.errors.DuplicateColumn,
+                    psycopg.errors.UniqueViolation,
+                ):
+                    # Sicherheitsnetz: ein anderer Dienst war schneller.
+                    pass
+        finally:
+            cur.execute("SELECT pg_advisory_unlock(%s)", (_SCHEMA_LOCK_KEY,))
+
+
+# Postgres LISTEN/NOTIFY-Kanal fuer Sofort-Abruf (Web-Button weckt den Fetcher).
+FETCH_CHANNEL = "fetch_now"
+
+
+def request_fetch(conn) -> None:
+    """Fordert einen sofortigen Abruf an (weckt den Fetcher per NOTIFY)."""
+    with conn.cursor() as cur:
+        cur.execute(f"NOTIFY {FETCH_CHANNEL}")
+
+
+def listen_fetch(conn) -> None:
+    """Abonniert den Sofort-Abruf-Kanal auf dieser Verbindung."""
+    with conn.cursor() as cur:
+        cur.execute(f"LISTEN {FETCH_CHANNEL}")
+
+
+def wait_for_fetch(conn, timeout: float) -> bool:
+    """Wartet bis zu timeout Sekunden oder bis ein Sofort-Abruf angefordert wird.
+
+    Rueckgabe True, wenn durch NOTIFY geweckt, sonst False (Timeout abgelaufen).
+    """
+    woke = False
+    for _ in conn.notifies(timeout=timeout, stop_after=1):
+        woke = True
+    return woke
 
 
 def upsert_message(conn, sha, rel_path, size, meta) -> bool:

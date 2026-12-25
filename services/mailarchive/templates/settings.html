@@ -22,6 +22,10 @@
         </label>
         <button type="submit">Speichern</button>
     </form>
+    <div class="accactions fetchnow">
+        <button type="button" onclick="fetchNow(this)">⟳ Jetzt sichern</button>
+        <span class="testresult" id="fetchnow-result"></span>
+    </div>
 </section>
 
 <section class="card">
@@ -86,6 +90,19 @@ async function testAcc(id, btn) {
     btn.disabled = true;
     try {
         const r = await fetch('/settings/account/' + id + '/test', {method: 'POST'});
+        const j = await r.json();
+        out.textContent = (j.ok ? '✓ ' : '✗ ') + j.msg;
+        out.className = 'testresult ' + (j.ok ? 'ok' : 'fail');
+    } catch (e) {
+        out.textContent = '✗ ' + e; out.className = 'testresult fail';
+    } finally { btn.disabled = false; }
+}
+async function fetchNow(btn) {
+    const out = document.getElementById('fetchnow-result');
+    out.textContent = 'starte…'; out.className = 'testresult';
+    btn.disabled = true;
+    try {
+        const r = await fetch('/settings/fetch-now', {method: 'POST'});
         const j = await r.json();
         out.textContent = (j.ok ? '✓ ' : '✗ ') + j.msg;
         out.className = 'testresult ' + (j.ok ? 'ok' : 'fail');
