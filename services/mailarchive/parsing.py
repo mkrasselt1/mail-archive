@@ -153,12 +153,23 @@ def extract_body_text(msg) -> str:
         body = html_to_text("\n".join(h for h in htmls if h))
     else:
         body = ""
+    body = _strip_control(body)
     if len(body) > config.MAX_BODY_CHARS:
         body = body[: config.MAX_BODY_CHARS]
     return body
 
 
+# C0-Steuerzeichen ausser Tab (09), LF (0A), CR (0D). Vor allem NUL (0x00)
+# muss raus: PostgreSQL erlaubt keine NUL-Bytes in text-Feldern.
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _strip_control(text: str) -> str:
+    return _CTRL_RE.sub("", text) if text else text
+
+
 def _collapse_ws(text: str) -> str:
+    text = _strip_control(text)
     return re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
 
 
