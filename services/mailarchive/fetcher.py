@@ -77,28 +77,38 @@ def _internaldate(resp_bytes) -> datetime.datetime | None:
 
 
 def fetch_folder(conn, imap, account_name: str, folder: str,
-                 own_addresses) -> int:
+                 own_addresses, run_id=None) -> dict:
+    """Ruft einen Ordner read-only ab und gleicht die Praesenz ab.
+
+    Holt die komplette aktuelle UID-Liste (fuer die Lösch-/Verschoben-Erkennung),
+    speichert die neuen Mails inkrementell ein und markiert anschliessend die
+    an der Quelle verschwundenen Fundstellen.
+    Rueckgabe: {"new": n, "vanished": n, "reappeared": n}.
+    """
+    empty = {"new": 0, "vanished": 0, "reappeared": 0}
     typ, _ = imap.select(f'"{folder}"', readonly=True)  # EXAMINE
     if typ != "OK":
         log.warning("Ordner %s/%s nicht waehlbar", account_name, folder)
-        return 0
+        return empty
 
     uidvalidity = _uidvalidity(imap, folder)
     last_uid, stored_validity = db.get_sync_state(conn, account_name, folder)
-    if stored_validity is not None and uidvalidity != stored_validity:
+    validity_changed = stored_validity is not None and uidvalidity != stored_validity
+    if validity_changed:
         log.info("UIDVALIDITY-Wechsel %s/%s -> voller Rescan", account_name, folder)
         last_uid = 0
 
-    start = last_uid + 1
-    typ, data = imap.uid("SEARCH", f"UID {start}:*")
-    if typ != "OK" or not data or not data[0]:
-        db.set_sync_state(conn, account_name, folder, uidvalidity, last_uid)
-        return 0
+    # Komplette aktuelle UID-Liste des Ordners (fuer den Praesenz-Abgleich).
+    typ, data = imap.uid("SEARCH", "ALL")
+    if typ != "OK":
+        log.warning("SEARCH ALL fehlgeschlagen %s/%s", account_name, folder)
+        return empty
+    all_uids = sorted(int(x) for x in data[0].split()) if data and data[0] else []
+    present_uids = {str(u) for u in all_uids}
+    new_uids = [u for u in all_uids if u > last_uid]
 
-    uids = [int(x) for x in data[0].split() if int(x) > last_uid]
-    uids.sort()
     count = 0
-    for uid in uids:
+    for uid in new_uids:
         typ, md = imap.uid("FETCH", str(uid), "(RFC822 INTERNALDATE)")
         if typ != "OK" or not md or md[0] is None or not isinstance(md[0], tuple):
             log.warning("FETCH fehlgeschlagen %s/%s UID %s", account_name, folder, uid)
@@ -120,7 +130,18 @@ def fetch_folder(conn, imap, account_name: str, folder: str,
         last_uid = uid
         db.set_sync_state(conn, account_name, folder, uidvalidity, last_uid)
         count += 1
-    return count
+    if not new_uids:
+        db.set_sync_state(conn, account_name, folder, uidvalidity, last_uid)
+
+    # Praesenz-Abgleich: bei UIDVALIDITY-Wechsel sind die alten UIDs bedeutungslos,
+    # daher ueberspringen (kein falsches Massen-"verschwunden").
+    rec = {"vanished": 0, "reappeared": 0}
+    if not validity_changed:
+        rec = db.reconcile_presence(conn, run_id, account_name, folder, present_uids)
+        if rec["vanished"] or rec["reappeared"]:
+            log.info("Praesenz %s/%s: %d verschwunden, %d wieder da",
+                     account_name, folder, rec["vanished"], rec["reappeared"])
+    return {"new": count, "vanished": rec["vanished"], "reappeared": rec["reappeared"]}
 
 
 def fetch_account(conn, account: dict) -> None:
@@ -134,22 +155,38 @@ def fetch_account(conn, account: dict) -> None:
     )
     log.info("Konto %s: verbinde %s:%s", name, host, port)
 
-    imap = (imaplib.IMAP4_SSL(host, port) if use_ssl
-            else imaplib.IMAP4(host, port))
+    run_id = db.start_fetch_run(conn, name)
+    folders_done = new_total = vanished_total = reappeared_total = 0
+    err_msg = None
     try:
-        imap.login(account["username"], account["password"])
-        total = 0
-        for folder in list_folders(imap, account):
-            try:
-                total += fetch_folder(conn, imap, name, folder, own)
-            except Exception:  # noqa: BLE001
-                log.exception("Ordner %s/%s fehlgeschlagen", name, folder)
-        log.info("Konto %s: %d neue Fundstellen", name, total)
-    finally:
+        imap = (imaplib.IMAP4_SSL(host, port) if use_ssl
+                else imaplib.IMAP4(host, port))
         try:
-            imap.logout()
-        except Exception:  # noqa: BLE001
-            pass
+            imap.login(account["username"], account["password"])
+            for folder in list_folders(imap, account):
+                try:
+                    res = fetch_folder(conn, imap, name, folder, own, run_id)
+                    folders_done += 1
+                    new_total += res["new"]
+                    vanished_total += res["vanished"]
+                    reappeared_total += res["reappeared"]
+                except Exception:  # noqa: BLE001
+                    log.exception("Ordner %s/%s fehlgeschlagen", name, folder)
+            log.info("Konto %s: %d neu, %d verschwunden, %d wieder da (%d Ordner)",
+                     name, new_total, vanished_total, reappeared_total, folders_done)
+        finally:
+            try:
+                imap.logout()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception as exc:  # noqa: BLE001
+        err_msg = str(exc)
+        log.exception("Konto %s: Abruf fehlgeschlagen", name)
+        db.finish_fetch_run(conn, run_id, "error", folders_done, new_total,
+                            vanished_total, reappeared_total, err_msg)
+        raise
+    db.finish_fetch_run(conn, run_id, "ok", folders_done, new_total,
+                        vanished_total, reappeared_total)
 
 
 def _account_row_to_dict(row: dict) -> dict:

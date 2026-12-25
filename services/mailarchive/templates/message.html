@@ -23,6 +23,26 @@
     <a class="threadlink" href="/thread?id={{ m.thread_id|urlencode }}">Ganzen Verlauf anzeigen</a>
 </div>
 
+{% if history %}
+<div class="histblock block">
+    <strong>Verlauf an der Quelle</strong>
+    <span class="muted">(über die Abrufe hinweg)</span>
+    <ul class="histlist">
+        {% for h in history %}
+        <li class="hist hist-{{ h.kind }}">
+            <span class="histwhen">{{ h.at|dt }}</span>
+            <span class="histkind">
+                {%- if h.kind == 'archived' %}📥 archiviert
+                {%- elif h.kind == 'vanished' %}🗑 an der Quelle verschwunden
+                {%- elif h.kind == 'reappeared' %}↩ wieder aufgetaucht
+                {%- else %}{{ h.kind }}{% endif %}</span>
+            <span class="histwhere">{{ h.account }}/{{ h.folder }}{% if h.uid %} · UID {{ h.uid }}{% endif %}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
 {% if attachments %}
 <div class="attachments block">
     <strong>Anhänge:</strong>

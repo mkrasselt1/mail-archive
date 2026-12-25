@@ -320,6 +320,205 @@ def set_sync_state(conn, account, folder, uidvalidity, last_uid):
 
 
 # --------------------------------------------------------------------------
+# Fetch-Historie: Laeufe, Praesenz-Abgleich, Ereignislog
+# --------------------------------------------------------------------------
+
+def start_fetch_run(conn, account: str) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO fetch_runs (account) VALUES (%s) RETURNING id",
+            (account,),
+        )
+        return cur.fetchone()["id"]
+
+
+def finish_fetch_run(conn, run_id: int, status: str, folders: int,
+                     new_messages: int, vanished: int, reappeared: int,
+                     error: str | None = None) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE fetch_runs SET
+                finished_at = now(), status = %s, folders = %s,
+                new_messages = %s, vanished = %s, reappeared = %s, error = %s
+            WHERE id = %s
+            """,
+            (status, folders, new_messages, vanished, reappeared, error, run_id),
+        )
+
+
+def _add_fetch_event(cur, run_id, account, folder, uid, sha, kind) -> None:
+    cur.execute(
+        """
+        INSERT INTO fetch_events (run_id, account, folder, uid, sha256, kind)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        """,
+        (run_id, account, folder, uid, sha, kind),
+    )
+
+
+def reconcile_presence(conn, run_id, account, folder, present_uids) -> dict:
+    """Gleicht die archivierten IMAP-Fundstellen eines Ordners mit den aktuell
+    auf der Quelle vorhandenen UIDs ab.
+
+    - Fundstellen, deren UID nicht mehr auf der Quelle liegt, werden als
+      verschwunden markiert (vanished_at gesetzt) und ein 'vanished'-Ereignis
+      geschrieben.
+    - Fundstellen, die zuvor verschwunden waren und wieder da sind, werden
+      zurueckgesetzt und als 'reappeared' protokolliert.
+
+    Schreibt nur bei Zustandswechseln (kein Churn bei unveraenderten Mails).
+    Rueckgabe: {"vanished": n, "reappeared": n}.
+    """
+    uids = [str(u) for u in present_uids]
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE occurrences SET vanished_at = now(), vanished_run_id = %s
+            WHERE account = %s AND folder = %s AND source = 'imap' AND uid <> ''
+              AND vanished_at IS NULL AND NOT (uid = ANY(%s))
+            RETURNING uid, sha256
+            """,
+            (run_id, account, folder, uids),
+        )
+        vanished_rows = cur.fetchall()
+        cur.execute(
+            """
+            UPDATE occurrences SET vanished_at = NULL, vanished_run_id = NULL
+            WHERE account = %s AND folder = %s AND source = 'imap' AND uid <> ''
+              AND vanished_at IS NOT NULL AND uid = ANY(%s)
+            RETURNING uid, sha256
+            """,
+            (account, folder, uids),
+        )
+        reappeared_rows = cur.fetchall()
+        for r in vanished_rows:
+            _add_fetch_event(cur, run_id, account, folder, r["uid"], r["sha256"],
+                             "vanished")
+        for r in reappeared_rows:
+            _add_fetch_event(cur, run_id, account, folder, r["uid"], r["sha256"],
+                             "reappeared")
+    return {"vanished": len(vanished_rows), "reappeared": len(reappeared_rows)}
+
+
+def list_fetch_runs(conn, limit: int = 20) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT * FROM fetch_runs ORDER BY started_at DESC LIMIT %s", (limit,)
+        )
+        return cur.fetchall()
+
+
+def last_fetch_finished(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT max(finished_at) AS t FROM fetch_runs")
+        row = cur.fetchone()
+        return row["t"] if row else None
+
+
+def source_changes(conn, account: str = "", kind: str = "",
+                   limit: int = 50, offset: int = 0) -> list[dict]:
+    """Verschwundene IMAP-Fundstellen mit Move-/Delete-Einordnung.
+
+    moved = die gleiche Mail (sha) liegt im selben Konto noch in einem anderen
+    Ordner auf der Quelle -> verschoben; sonst an der Quelle geloescht.
+    """
+    where = ["o.vanished_at IS NOT NULL", "o.source = 'imap'"]
+    params: dict = {"limit": limit, "offset": offset}
+    if account:
+        where.append("o.account = %(account)s")
+        params["account"] = account
+    if kind == "moved":
+        where.append("EXISTS (SELECT 1 FROM occurrences o2 WHERE o2.sha256 = o.sha256 "
+                     "AND o2.account = o.account AND o2.source='imap' "
+                     "AND o2.vanished_at IS NULL)")
+    elif kind == "deleted":
+        where.append("NOT EXISTS (SELECT 1 FROM occurrences o2 WHERE o2.sha256 = o.sha256 "
+                     "AND o2.account = o.account AND o2.source='imap' "
+                     "AND o2.vanished_at IS NULL)")
+    where_sql = " AND ".join(where)
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT o.sha256, o.account, o.folder, o.uid, o.seen_at, o.vanished_at,
+                   m.subject, m.from_addr, m.from_name, m.date_sent,
+                   (SELECT string_agg(DISTINCT o2.folder, ', ' ORDER BY o2.folder)
+                      FROM occurrences o2
+                     WHERE o2.sha256 = o.sha256 AND o2.account = o.account
+                       AND o2.source = 'imap' AND o2.vanished_at IS NULL) AS now_in
+            FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
+            WHERE {where_sql}
+            ORDER BY o.vanished_at DESC, o.sha256
+            LIMIT %(limit)s OFFSET %(offset)s
+            """,
+            params,
+        )
+        return cur.fetchall()
+
+
+def count_source_changes(conn, account: str = "") -> dict:
+    """Anzahl verschwundener Fundstellen, getrennt nach verschoben/geloescht."""
+    where = ["o.vanished_at IS NOT NULL", "o.source = 'imap'"]
+    params: dict = {}
+    if account:
+        where.append("o.account = %(account)s")
+        params["account"] = account
+    where_sql = " AND ".join(where)
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+              count(*) FILTER (WHERE EXISTS (
+                  SELECT 1 FROM occurrences o2 WHERE o2.sha256 = o.sha256
+                   AND o2.account = o.account AND o2.source='imap'
+                   AND o2.vanished_at IS NULL)) AS moved,
+              count(*) FILTER (WHERE NOT EXISTS (
+                  SELECT 1 FROM occurrences o2 WHERE o2.sha256 = o.sha256
+                   AND o2.account = o.account AND o2.source='imap'
+                   AND o2.vanished_at IS NULL)) AS deleted
+            FROM occurrences o
+            WHERE {where_sql}
+            """,
+            params,
+        )
+        row = cur.fetchone()
+        moved = row["moved"] or 0
+        deleted = row["deleted"] or 0
+        return {"moved": moved, "deleted": deleted, "total": moved + deleted}
+
+
+def message_history(conn, sha: str) -> list[dict]:
+    """Chronologischer Verlauf einer Mail ueber die Abrufe hinweg:
+    Archivierung je Fundstelle plus vanished/reappeared-Ereignisse.
+    """
+    events: list[dict] = []
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT account, folder, uid, source, seen_at, vanished_at "
+            "FROM occurrences WHERE sha256 = %s ORDER BY seen_at",
+            (sha,),
+        )
+        for o in cur.fetchall():
+            events.append({
+                "at": o["seen_at"], "kind": "archived",
+                "account": o["account"], "folder": o["folder"],
+                "uid": o["uid"], "source": o["source"],
+            })
+        cur.execute(
+            "SELECT account, folder, uid, kind, at FROM fetch_events "
+            "WHERE sha256 = %s ORDER BY at",
+            (sha,),
+        )
+        for e in cur.fetchall():
+            events.append({
+                "at": e["at"], "kind": e["kind"], "account": e["account"],
+                "folder": e["folder"], "uid": e["uid"], "source": "imap",
+            })
+    events.sort(key=lambda e: (e["at"] is None, e["at"]))
+    return events
+
+
+# --------------------------------------------------------------------------
 # Konten (werden in der DB verwaltet, Web-UI)
 # --------------------------------------------------------------------------
 

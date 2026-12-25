@@ -232,6 +232,7 @@ def message(request: Request, sha: str):
         if not msg:
             raise HTTPException(status_code=404, detail="Nachricht nicht gefunden")
         occ = _occurrences(conn, [sha]).get(sha, [])
+        history = db.message_history(conn, sha)
 
     attachments = []
     try:
@@ -245,7 +246,8 @@ def message(request: Request, sha: str):
 
     return templates.TemplateResponse("message.html", {
         "request": request, "m": msg, "occurrences": occ,
-        "attachments": attachments, "headers": msg.get("headers") or [], "nav": "",
+        "attachments": attachments, "headers": msg.get("headers") or [],
+        "history": history, "nav": "",
     })
 
 
@@ -419,6 +421,40 @@ def timeline(
         "gran": gran, "account": account, "accounts": accounts,
         "date_from": date_from, "date_to": date_to,
         "sum_in": sum_in, "sum_out": sum_out, "nav": "timeline",
+    })
+
+
+# --------------------------------------------------------------------------
+# Aenderungen an der Quelle (geloescht / verschoben)
+# --------------------------------------------------------------------------
+
+@app.get("/changes", response_class=HTMLResponse)
+def changes(
+    request: Request,
+    account: str = Query(""),
+    kind: str = Query(""),
+    page: int = Query(1, ge=1),
+):
+    assert pool is not None
+    if kind not in ("moved", "deleted"):
+        kind = ""
+    offset = (page - 1) * PAGE_SIZE
+    with pool.connection() as conn:
+        accounts = _distinct_accounts(conn)
+        counts = db.count_source_changes(conn, account)
+        rows = db.source_changes(conn, account, kind, PAGE_SIZE, offset)
+        runs = db.list_fetch_runs(conn, 10)
+        last_check = db.last_fetch_finished(conn)
+    for r in rows:
+        r["moved"] = bool(r.get("now_in"))
+    shown = (counts["moved"] if kind == "moved"
+             else counts["deleted"] if kind == "deleted"
+             else counts["total"])
+    return templates.TemplateResponse("changes.html", {
+        "request": request, "accounts": accounts, "account": account,
+        "kind": kind, "rows": rows, "counts": counts, "runs": runs,
+        "last_check": last_check, "page": page, "total": shown,
+        "has_next": offset + len(rows) < shown, "nav": "changes",
     })
 
 

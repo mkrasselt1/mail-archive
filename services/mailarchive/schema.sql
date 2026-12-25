@@ -81,7 +81,9 @@ CREATE TABLE IF NOT EXISTS occurrences (
     source       TEXT NOT NULL,                     -- 'imap' | 'journal'
     uid          TEXT NOT NULL DEFAULT '',
     internaldate TIMESTAMPTZ,
-    seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),   -- erstmals archiviert
+    vanished_at    TIMESTAMPTZ,                         -- NULL = noch auf der Quelle; sonst: seit dann dort weg
+    vanished_run_id BIGINT,                             -- Abruf, der das Verschwinden erkannt hat
     UNIQUE (sha256, account, folder, uid)
 );
 
@@ -90,6 +92,13 @@ CREATE INDEX IF NOT EXISTS idx_occurrences_account ON occurrences (account, fold
 
 -- Richtung je Fundstelle: 'in' (eingehend) | 'out' (ausgehend). Fuer Zeitachse.
 ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS direction TEXT;
+
+-- Praesenz-Lebenszyklus je Fundstelle (Bestands-Migration): erkennt an der
+-- Quelle geloeschte/verschobene Mails. Nur IMAP-Fundstellen werden abgeglichen.
+ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS vanished_at TIMESTAMPTZ;
+ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS vanished_run_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_occurrences_vanished
+    ON occurrences (vanished_at) WHERE vanished_at IS NOT NULL;
 
 -- Konten werden in der DB verwaltet (Web-UI). accounts.yml wird beim ersten
 -- Start einmalig importiert, falls diese Tabelle noch leer ist.
@@ -128,3 +137,36 @@ CREATE TABLE IF NOT EXISTS sync_state (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (account, folder)
 );
+
+-- Fetch-Historie: ein Lauf je Konto-Abruf (Zusammenfassung).
+CREATE TABLE IF NOT EXISTS fetch_runs (
+    id           BIGSERIAL PRIMARY KEY,
+    account      TEXT NOT NULL,
+    started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at  TIMESTAMPTZ,
+    status       TEXT NOT NULL DEFAULT 'running',   -- running | ok | error
+    folders      INTEGER NOT NULL DEFAULT 0,        -- geprueft
+    new_messages INTEGER NOT NULL DEFAULT 0,        -- neu archiviert
+    vanished     INTEGER NOT NULL DEFAULT 0,        -- an der Quelle verschwunden
+    reappeared   INTEGER NOT NULL DEFAULT 0,        -- wieder aufgetaucht
+    error        TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_fetch_runs_account
+    ON fetch_runs (account, started_at DESC);
+
+-- Append-only-Ereignislog je Fundstelle ueber die Abrufe hinweg.
+-- kind: 'vanished' (an der Quelle weg) | 'reappeared' (wieder da).
+CREATE TABLE IF NOT EXISTS fetch_events (
+    id       BIGSERIAL PRIMARY KEY,
+    run_id   BIGINT,
+    account  TEXT NOT NULL,
+    folder   TEXT NOT NULL,
+    uid      TEXT NOT NULL DEFAULT '',
+    sha256   TEXT,
+    kind     TEXT NOT NULL,
+    at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fetch_events_sha ON fetch_events (sha256);
+CREATE INDEX IF NOT EXISTS idx_fetch_events_at  ON fetch_events (at DESC);

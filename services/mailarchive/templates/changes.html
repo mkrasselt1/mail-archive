@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Änderungen an der Quelle{% endblock %}
+{% block content %}
+<h1 class="pagetitle">Änderungen an der Quelle</h1>
+<p class="hint">Mails, die seit der Archivierung auf dem IMAP-Server gelöscht oder
+verschoben wurden. Die Rohmail bleibt hier im Archiv erhalten – diese Ansicht
+zeigt nur, was sich an der Quelle verändert hat.
+{% if last_check %}<br>Letzter Abruf: {{ last_check|dt }}.{% endif %}</p>
+
+<form class="timelinebar" action="/changes" method="get">
+    <select name="account" onchange="this.form.submit()">
+        <option value="">alle Konten</option>
+        {% for a in accounts %}
+        <option value="{{ a }}" {{ 'selected' if a == account else '' }}>{{ a }}</option>
+        {% endfor %}
+    </select>
+    <select name="kind" onchange="this.form.submit()">
+        <option value="">gelöscht + verschoben</option>
+        <option value="deleted" {{ 'selected' if kind == 'deleted' else '' }}>nur gelöscht</option>
+        <option value="moved"   {{ 'selected' if kind == 'moved'   else '' }}>nur verschoben</option>
+    </select>
+</form>
+
+<div class="legend">
+    <span class="lg"><span class="sw del"></span> an der Quelle gelöscht ({{ counts.deleted }})</span>
+    <span class="lg"><span class="sw mov"></span> verschoben ({{ counts.moved }})</span>
+</div>
+
+{% if not rows %}
+    <p class="empty">Keine verschwundenen Mails{% if account %} in {{ account }}{% endif %}.
+    Alles, was archiviert wurde, liegt noch an der Quelle.</p>
+{% else %}
+<ul class="results">
+    {% for r in rows %}
+    <li class="result">
+        <div class="result-head">
+            <a class="subject" href="/message/{{ r.sha256 }}">{{ r.subject or "(kein Betreff)" }}</a>
+            <span class="date">{{ r.date_sent|dt }}</span>
+        </div>
+        <div class="meta">
+            <span class="from">{{ r.from_name or r.from_addr or "?" }}</span>
+        </div>
+        <div class="occ">
+            {% if r.moved %}
+                <span class="badge mov">verschoben aus {{ r.account }}/{{ r.folder }}</span>
+                <span class="nowin">→ jetzt in {{ r.now_in }}</span>
+            {% else %}
+                <span class="badge del">gelöscht aus {{ r.account }}/{{ r.folder }}</span>
+            {% endif %}
+            <span class="muted">weg seit {{ r.vanished_at|dt }} · archiviert {{ r.seen_at|d }}</span>
+        </div>
+    </li>
+    {% endfor %}
+</ul>
+
+<nav class="pager">
+    {% set qs = "account=" ~ (account|urlencode) ~ "&kind=" ~ kind %}
+    {% if page > 1 %}<a href="/changes?{{ qs }}&page={{ page - 1 }}">← Zurück</a>{% endif %}
+    <span>Seite {{ page }} · {{ total }} Einträge</span>
+    {% if has_next %}<a href="/changes?{{ qs }}&page={{ page + 1 }}">Weiter →</a>{% endif %}
+</nav>
+{% endif %}
+
+{% if runs %}
+<details class="rawheaders">
+    <summary>Letzte Abrufe</summary>
+    <table class="headertab runs">
+        <tr><th>Konto</th><th>Start</th><th>Status</th><th>Ordner</th>
+            <th>neu</th><th>verschw.</th><th>wieder da</th></tr>
+        {% for run in runs %}
+        <tr>
+            <td>{{ run.account }}</td>
+            <td class="mono">{{ run.started_at|dt }}</td>
+            <td>{{ run.status }}{% if run.error %} <span class="muted">({{ run.error }})</span>{% endif %}</td>
+            <td>{{ run.folders }}</td>
+            <td>{{ run.new_messages }}</td>
+            <td>{{ run.vanished }}</td>
+            <td>{{ run.reappeared }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+</details>
+{% endif %}
+{% endblock %}

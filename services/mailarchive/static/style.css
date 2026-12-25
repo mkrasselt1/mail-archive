@@ -245,3 +245,23 @@ main { max-width: 950px; margin: 0 auto; padding: 1rem; }
 
 .accrow label.wide { flex: 1 1 100%; }
 .accrow label.wide input { width: 100%; }
+
+/* Aenderungen an der Quelle (geloescht/verschoben) */
+.badge.del { border-color: #c55; color: #ffa7a7; }
+.badge.mov { border-color: #ca3; color: #ffd98a; }
+.sw.del { background: #c55; }
+.sw.mov { background: #ca3; }
+.nowin { font-size: .78rem; color: #ffd98a; }
+table.runs { font-size: .8rem; }
+table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
+
+/* Verlauf an der Quelle (Mail-Ansicht) */
+.histblock .histlist { list-style: none; padding: 0; margin: .5rem 0 0; }
+.histlist .hist { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline;
+    padding: .25rem 0; border-bottom: 1px solid var(--border); font-size: .85rem; }
+.histwhen { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 9.5rem; }
+.histkind { min-width: 12rem; }
+.histwhere { color: var(--muted); }
+.hist-vanished .histkind { color: #ffa7a7; }
+.hist-reappeared .histkind { color: #9fe7ad; }
+.hist-archived .histkind { color: #9bb8ff; }
