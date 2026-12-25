@@ -1,8 +1,10 @@
 # Mail-Archiv
 
 Docker-basiertes Backup/Archiv für **mehrere Mail-Konten** mit **Volltextsuche**,
-**Deduplizierung** und **Thread-/Verlaufsansicht**. Rein lesend – es wird nichts
-bearbeitet, nur archiviert und durchsuchbar gemacht.
+**Deduplizierung** und **Thread-/Verlaufsansicht**. Es wird nur archiviert und
+durchsuchbar gemacht; das Archiv selbst wird nie verändert. Der Mailserver wird
+ausschließlich gelesen – mit **einer** bewussten Ausnahme: dem
+*Wiederherstellen*-Knopf (IMAP `APPEND`, nur auf Klick mit Rückfrage, siehe unten).
 
 Konten und Einstellungen werden **im Browser** verwaltet (`/settings`) und in der
 Datenbank gespeichert; eine vorhandene `config/accounts.yml` wird beim ersten
@@ -185,12 +187,30 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
   (Inhalts-Hash) liegt im selben Konto noch in einem anderen Ordner (es wird
   angezeigt, wo); **gelöscht** = ganz vom Server verschwunden. Nach Konto und
   Art filterbar, mit einer Tabelle der letzten Abrufe. Das Archiv bleibt
-  unberührt – die Rohmail ist über die Nachricht weiter abrufbar.
+  unberührt – die Rohmail ist über die Nachricht weiter abrufbar. Je Eintrag gibt
+  es **„↩ Wiederherstellen"**: legt die Mail nach Rückfrage per IMAP `APPEND`
+  zurück in ihren Ordner (siehe unten). Danach fällt sie aus der Liste und
+  erscheint beim nächsten Abruf wieder im Postfach.
 - **Nachricht:** alle Header, Anhänge zum Download, „Rohmail (.eml)", die Liste
   der Fundstellen und – unter **„Verlauf an der Quelle"** – die Historie je
   Fundstelle über die Abrufe hinweg (archiviert / an der Quelle verschwunden /
   wieder aufgetaucht).
 - **Verlauf:** zeigt den ganzen Thread chronologisch; Varianten sind markiert.
+
+## Wiederherstellen an der Quelle (einziger schreibender Zugriff)
+
+Normalerweise rührt das System die Quelle **nie** an. Die **einzige** Ausnahme
+ist der Knopf **„↩ Wiederherstellen"** auf der Seite *Änderungen*: Er lädt die
+Rohmail aus dem Store und hängt sie per IMAP `APPEND` wieder in ihren
+ursprünglichen Ordner ein – mit dem ursprünglichen Empfangsdatum, ohne Flags.
+
+- Vor dem Schreiben erscheint eine **Sicherheitsabfrage** mit Konto und Ordner.
+- Die alte Server-UID bleibt verschwunden; die neu eingehängte Kopie bekommt beim
+  nächsten Abruf eine eigene Fundstelle. Die wiederhergestellte Fundstelle wird
+  mit `restored_at` vermerkt, verschwindet aus der Liste und taucht als
+  „wiederhergestellt" im **Verlauf der Nachricht** auf.
+- Der Ordner muss auf dem Server noch existieren; sonst meldet der `APPEND` einen
+  Fehler (es werden keine Ordner angelegt).
 
 ## Datensicherung
 
@@ -222,11 +242,6 @@ docker run --rm -v mail-archive_maildata:/data -v ${PWD}:/backup alpine tar czf 
 - Für sehr große Bestände oder Tippfehler-Toleranz könnte man die Suche auf
   **Meilisearch/Elasticsearch** umstellen; das Datenmodell (Store + occurrences)
   bleibt gleich.
-- **Wiederherstellen an der Quelle.** Die Fetch-Historie erkennt gelöschte/
-  verschobene Mails bereits; ein optionaler nächster Schritt wäre ein
-  „Wiederherstellen"-Knopf, der eine verschwundene Mail per IMAP `APPEND` zurück
-  in den Ordner legt. Das wäre der **einzige schreibende** Zugriff auf die Quelle
-  und daher bewusst noch nicht umgesetzt.
 - Die Lösch-/Verschoben-Erkennung vergleicht UIDs pro Ordner; bei einem
   `UIDVALIDITY`-Wechsel (Server nummeriert neu) wird der Abgleich für den
   betroffenen Ordner in diesem Lauf übersprungen, um Fehlalarme zu vermeiden.
