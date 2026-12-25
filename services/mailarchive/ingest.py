@@ -52,6 +52,32 @@ def reindex_attachments(conn) -> dict:
     return {"total": len(rows), "done": done, "failed": failed}
 
 
+def reindex_headers(conn, status: dict | None = None) -> dict:
+    """Fuellt headers_text fuer bereits archivierte Mails nach (leichtgewichtig).
+
+    Liest nur die Rohheader aus der gespeicherten .eml (keine Anhang-Extraktion)
+    und schreibt den flachen Header-Text; der Suchindex aktualisiert sich dadurch
+    automatisch.
+    """
+    rows = db.messages_to_reindex_headers(conn)
+    if status is not None:
+        status["total"] = len(rows)
+    done = failed = 0
+    for row in rows:
+        try:
+            raw = storage.read_raw(row["raw_path"])
+            db.set_headers_text(conn, row["sha256"], parsing.extract_headers_text(raw))
+            done += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+            log.exception("Header-Reindex fehlgeschlagen fuer %s", row["sha256"][:12])
+        if status is not None:
+            status["done"] = done
+            status["failed"] = failed
+    log.info("Header-Reindex fertig: %d verarbeitet, %d Fehler.", done, failed)
+    return {"total": len(rows), "done": done, "failed": failed}
+
+
 def build_account_matchers(conn) -> dict:
     """is_own-Matcher je Kontoname (feste Adressen + Aliasse/Wildcards)."""
     matchers = {}

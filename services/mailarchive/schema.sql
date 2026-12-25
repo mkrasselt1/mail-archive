@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS messages (
     attachment_names TEXT,
     body_text        TEXT,
     attachment_text  TEXT,                          -- aus Anhaengen extrahierter Volltext
+    headers_text     TEXT,                          -- alle Rohheader flach (Message-ID, Received, X-*)
     headers          JSONB,
     raw_path         TEXT NOT NULL,                 -- Pfad der .eml im Store (relativ)
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS messages (
             coalesce(to_addrs, '') || ' ' || coalesce(cc_addrs, '')), 'B') ||
         setweight(to_tsvector('german', coalesce(attachment_names, '')), 'C') ||
         setweight(to_tsvector('german',
-            coalesce(body_text, '') || ' ' || coalesce(attachment_text, '')), 'D')
+            coalesce(body_text, '') || ' ' || coalesce(attachment_text, '') || ' ' ||
+            coalesce(headers_text, '')), 'D')
     ) STORED
 );
 
@@ -40,12 +42,13 @@ CREATE INDEX IF NOT EXISTS idx_messages_fts        ON messages USING GIN (fts);
 DO $migrate_attach$
 BEGIN
     ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_text TEXT;
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS headers_text TEXT;
     IF NOT EXISTS (
         SELECT 1 FROM pg_attrdef d
         JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
         WHERE a.attrelid = 'messages'::regclass
           AND a.attname = 'fts'
-          AND pg_get_expr(d.adbin, d.adrelid) LIKE '%attachment_text%'
+          AND pg_get_expr(d.adbin, d.adrelid) LIKE '%headers_text%'
     ) THEN
         ALTER TABLE messages DROP COLUMN IF EXISTS fts;
         ALTER TABLE messages ADD COLUMN fts tsvector GENERATED ALWAYS AS (
@@ -55,7 +58,8 @@ BEGIN
                 coalesce(to_addrs, '') || ' ' || coalesce(cc_addrs, '')), 'B') ||
             setweight(to_tsvector('german', coalesce(attachment_names, '')), 'C') ||
             setweight(to_tsvector('german',
-                coalesce(body_text, '') || ' ' || coalesce(attachment_text, '')), 'D')
+                coalesce(body_text, '') || ' ' || coalesce(attachment_text, '') || ' ' ||
+                coalesce(headers_text, '')), 'D')
         ) STORED;
         CREATE INDEX IF NOT EXISTS idx_messages_fts ON messages USING GIN (fts);
     END IF;

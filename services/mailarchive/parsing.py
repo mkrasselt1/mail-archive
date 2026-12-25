@@ -329,6 +329,27 @@ def extract_attachment_text(msg) -> str:
     return combined
 
 
+def flatten_headers(items) -> str:
+    """Header-Paare als 'Key: Value'-Zeilen zusammenfuehren (fuer den Index)."""
+    lines = []
+    for k, v in items or []:
+        line = f"{k}: {v}"
+        lines.append(line)
+    text = _strip_control("\n".join(lines))
+    if len(text) > config.MAX_HEADER_CHARS:
+        text = text[: config.MAX_HEADER_CHARS]
+    return text
+
+
+def extract_headers_text(raw: bytes) -> str:
+    """Nur die Rohheader einer Mail flach extrahieren (ohne Body/Anhang-Arbeit)."""
+    try:
+        msg = email.message_from_bytes(raw, policy=policy.default)
+        return flatten_headers([(k, str(v)) for k, v in msg.items()])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _parse_date(value: str | None):
     if not value:
         return None
@@ -397,5 +418,6 @@ def parse(raw: bytes) -> dict:
         "attachment_names": attachment_names or None,
         "body_text": extract_body_text(msg),
         "attachment_text": (extract_attachment_text(msg) or None) if attachments else None,
+        "headers_text": flatten_headers(headers) or None,
         "headers": headers,
     }

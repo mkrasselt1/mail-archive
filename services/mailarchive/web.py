@@ -660,6 +660,45 @@ def settings_recompute_directions_status():
     return dict(_dir_status)
 
 
+_hdr_lock = threading.Lock()
+_hdr_status = {"running": False, "done": 0, "total": 0, "failed": 0}
+
+
+def _headers_worker():
+    conn = db.connect()
+    try:
+        from . import ingest
+        ingest.reindex_headers(conn, status=_hdr_status)
+    except Exception:  # noqa: BLE001
+        log.exception("Header-Reindex fehlgeschlagen")
+    finally:
+        conn.close()
+        _hdr_status["running"] = False
+
+
+@app.post("/settings/reindex-headers")
+def settings_reindex_headers():
+    assert pool is not None
+    with _hdr_lock:
+        if _hdr_status["running"]:
+            return {"ok": False, "running": True,
+                    "msg": f"Läuft bereits ({_hdr_status['done']}/{_hdr_status['total']})."}
+        with pool.connection() as conn:
+            pending = db.count_messages_to_reindex_headers(conn)
+        if pending == 0:
+            return {"ok": True, "running": False,
+                    "msg": "Nichts zu tun – alle Header sind bereits indexiert."}
+        _hdr_status.update(running=True, done=0, total=pending, failed=0)
+        threading.Thread(target=_headers_worker, daemon=True).start()
+    return {"ok": True, "running": True,
+            "msg": f"Header-Reindex für {pending} Mail(s) gestartet – läuft im Hintergrund."}
+
+
+@app.get("/settings/reindex-headers-status")
+def settings_reindex_headers_status():
+    return dict(_hdr_status)
+
+
 # --------------------------------------------------------------------------
 # Rohdaten / Anhaenge / Health
 # --------------------------------------------------------------------------

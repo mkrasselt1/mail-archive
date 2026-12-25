@@ -159,13 +159,14 @@ def upsert_message(conn, sha, rel_path, size, meta) -> bool:
             INSERT INTO messages (
                 sha256, message_id, thread_id, subject, from_addr, from_name,
                 to_addrs, cc_addrs, date_sent, size_bytes, has_attachments,
-                attachment_names, body_text, attachment_text, headers, raw_path
+                attachment_names, body_text, attachment_text, headers_text,
+                headers, raw_path
             ) VALUES (
                 %(sha)s, %(message_id)s, %(thread_id)s, %(subject)s,
                 %(from_addr)s, %(from_name)s, %(to_addrs)s, %(cc_addrs)s,
                 %(date_sent)s, %(size)s, %(has_attachments)s,
                 %(attachment_names)s, %(body_text)s, %(attachment_text)s,
-                %(headers)s, %(raw_path)s
+                %(headers_text)s, %(headers)s, %(raw_path)s
             )
             ON CONFLICT (sha256) DO NOTHING
             """,
@@ -184,6 +185,7 @@ def upsert_message(conn, sha, rel_path, size, meta) -> bool:
                 "attachment_names": meta.get("attachment_names"),
                 "body_text": meta.get("body_text"),
                 "attachment_text": meta.get("attachment_text"),
+                "headers_text": meta.get("headers_text"),
                 "headers": Json(meta.get("headers")),
                 "raw_path": rel_path,
             },
@@ -224,6 +226,29 @@ def set_attachment_text(conn, sha: str, text: str | None) -> None:
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE messages SET attachment_text = %s WHERE sha256 = %s",
+            (text if text else "", sha),
+        )
+
+
+def messages_to_reindex_headers(conn) -> list[dict]:
+    """Nachrichten ohne flachgeklopften Header-Text (fuer den Header-Reindex)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT sha256, raw_path FROM messages WHERE headers_text IS NULL ORDER BY id"
+        )
+        return cur.fetchall()
+
+
+def count_messages_to_reindex_headers(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS c FROM messages WHERE headers_text IS NULL")
+        return cur.fetchone()["c"]
+
+
+def set_headers_text(conn, sha: str, text: str | None) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE messages SET headers_text = %s WHERE sha256 = %s",
             (text if text else "", sha),
         )
 

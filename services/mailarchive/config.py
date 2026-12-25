@@ -18,6 +18,9 @@ MAX_BODY_CHARS = int(os.environ.get("MAX_BODY_CHARS", "2000000"))
 MAX_ATTACH_BYTES = int(os.environ.get("MAX_ATTACH_BYTES", str(30 * 1024 * 1024)))
 MAX_ATTACH_CHARS = int(os.environ.get("MAX_ATTACH_CHARS", "1000000"))
 
+# Groesste Laenge des flachgeklopften Header-Texts (Received-Ketten etc.).
+MAX_HEADER_CHARS = int(os.environ.get("MAX_HEADER_CHARS", "100000"))
+
 
 def load_config() -> dict:
     """Liest accounts.yml. Fehlt die Datei, wird eine leere Konfig geliefert."""

@@ -111,6 +111,8 @@ sind inkrementell (nur neue UIDs).
 - **„🔎 Anhänge neu indizieren"** extrahiert den Textinhalt der Anhänge bereits
   archivierter Mails nachträglich (läuft im Hintergrund mit Fortschrittsanzeige).
   Neu eingehende Mails werden automatisch mit Anhang-Inhalt indexiert.
+- **„🧾 Header neu indizieren"** nimmt die kompletten Rohheader bereits
+  archivierter Mails in den Suchindex auf (für neue Mails automatisch).
 
 Änderungen greifen beim nächsten Fetcher-Durchlauf automatisch (kein Neustart).
 
@@ -154,7 +156,8 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
 ## Bedienung (Web-UI)
 
 - **Suche** (`/`): Volltext über Betreff, Absender/Empfänger, Nachrichtentext,
-  Anhangsnamen und den **Textinhalt von Anhängen** (PDF, Office, Text)
+  Anhangsnamen, den **Textinhalt von Anhängen** (PDF, Office, Text) und – nach
+  dem Indizieren – die **kompletten Rohheader** (Message-ID, Received, X-Header)
   (deutsches Stemming, `websearch`-Syntax:
   `rechnung -storno "exakte phrase"`). Filter für **Konto**, **Richtung**
   (ein-/ausgehend) und **Datumsbereich**. Der Schalter **„Alle Konten
