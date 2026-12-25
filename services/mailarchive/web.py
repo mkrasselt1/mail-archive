@@ -252,6 +252,38 @@ def message(request: Request, sha: str):
 # Postfach-Browser ("nachstellen")
 # --------------------------------------------------------------------------
 
+def _folder_tree(folder_rows):
+    """Baut aus flachen IMAP-Ordnernamen einen eingerueckten Baum.
+
+    Trennzeichen sind "." (Dovecot, z. B. INBOX.Korrespondenz.Kunde) und "/"
+    (z. B. [Gmail]/Alle Nachrichten). Zwischenebenen, die selbst kein eigener
+    Ordner sind, werden als nicht-waehlbare Gruppen eingefuegt.
+    Rueckgabe: Liste {name, full, depth, count, selectable} in Baumreihenfolge.
+    """
+    import re as _re
+    SEP = "\x00"  # interner Pfad-Join, kommt in Ordnernamen nicht vor
+    nodes = {}
+
+    def ensure(parts):
+        key = ""
+        for i, p in enumerate(parts):
+            key = p if not key else key + SEP + p
+            if key not in nodes:
+                nodes[key] = {"name": p, "depth": i, "count": 0,
+                              "selectable": False, "full": ""}
+
+    for r in folder_rows:
+        raw = r["folder"]
+        parts = [seg for seg in _re.split(r"[./]", raw) if seg != ""] or [raw]
+        ensure(parts)
+        node = nodes[SEP.join(parts)]
+        node["selectable"] = True
+        node["count"] = r["c"]
+        node["full"] = raw  # exakter DB-Ordnername fuer den Link
+
+    return [nodes[k] for k in sorted(nodes)]
+
+
 @app.get("/mailbox", response_class=HTMLResponse)
 def mailbox(
     request: Request,
@@ -316,7 +348,8 @@ def mailbox(
 
     return templates.TemplateResponse("mailbox.html", {
         "request": request, "accounts": accounts, "account": account,
-        "folders": folders, "folder": folder, "asof": asof,
+        "folders": folders, "folder_tree": _folder_tree(folders),
+        "folder": folder, "asof": asof,
         "rows": rows, "page": page, "total": total,
         "has_next": offset + len(rows) < total, "nav": "mailbox",
     })

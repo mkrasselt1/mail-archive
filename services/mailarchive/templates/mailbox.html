@@ -25,15 +25,19 @@ oder mit „Stand zum Datum“ (nur Nachrichten bis zu diesem Tag).</p>
 <div class="mailbox-layout">
     <aside class="folderlist">
         <h3>Ordner</h3>
-        <ul>
-            {% for f in folders %}
-            <li class="{{ 'active' if f.folder == folder else '' }}">
-                <a href="/mailbox?account={{ account|urlencode }}&folder={{ f.folder|urlencode }}&asof={{ asof }}">
-                    {{ f.folder }} <span class="count">{{ f.c }}</span>
+        <ul class="foldertree">
+            {% for f in folder_tree %}
+            <li class="depth-{{ f.depth }} {{ 'active' if f.full == folder else '' }}">
+                {% if f.selectable %}
+                <a href="/mailbox?account={{ account|urlencode }}&folder={{ f.full|urlencode }}&asof={{ asof }}">
+                    <span class="fname">{{ f.name }}</span> <span class="count">{{ f.count }}</span>
                 </a>
+                {% else %}
+                <span class="group"><span class="fname">{{ f.name }}</span></span>
+                {% endif %}
             </li>
             {% endfor %}
-            {% if not folders %}<li class="muted">keine Ordner</li>{% endif %}
+            {% if not folder_tree %}<li class="muted">keine Ordner</li>{% endif %}
         </ul>
     </aside>
 

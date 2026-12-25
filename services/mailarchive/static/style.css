@@ -222,3 +222,23 @@ main { max-width: 950px; margin: 0 auto; padding: 1rem; }
 }
 
 .fetchnow { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+
+/* Ordner-Baum in der Postfach-Ansicht */
+.foldertree { list-style: none; margin: 0; padding: 0; }
+.foldertree li { margin: 0; }
+.foldertree a, .foldertree .group {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: .5rem; padding: .25rem .5rem; border-radius: 6px;
+    text-decoration: none; color: var(--fg);
+}
+.foldertree .group { color: var(--muted); cursor: default; }
+.foldertree a:hover { background: var(--panel2); }
+.foldertree li.active > a { background: var(--accent); color: #fff; }
+.foldertree li.active > a .count { color: #fff; }
+.foldertree .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foldertree .depth-0 > a, .foldertree .depth-0 > .group { padding-left: .5rem; }
+.foldertree .depth-1 > a, .foldertree .depth-1 > .group { padding-left: 1.4rem; }
+.foldertree .depth-2 > a, .foldertree .depth-2 > .group { padding-left: 2.3rem; }
+.foldertree .depth-3 > a, .foldertree .depth-3 > .group { padding-left: 3.2rem; }
+.foldertree .depth-4 > a, .foldertree .depth-4 > .group { padding-left: 4.1rem; }
+.foldertree .depth-5 > a, .foldertree .depth-5 > .group { padding-left: 5rem; }
