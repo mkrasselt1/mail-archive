@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS occurrences (
     seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),   -- erstmals archiviert
     vanished_at    TIMESTAMPTZ,                         -- NULL = noch auf der Quelle, sonst dort weg seit
     vanished_run_id BIGINT,                             -- Abruf, der das Verschwinden erkannt hat
+    restored_at    TIMESTAMPTZ,                         -- per IMAP APPEND zurueck an die Quelle gelegt
     UNIQUE (sha256, account, folder, uid)
 );
 
@@ -97,6 +98,7 @@ ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS direction TEXT;
 -- Quelle geloeschte/verschobene Mails. Nur IMAP-Fundstellen werden abgeglichen.
 ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS vanished_at TIMESTAMPTZ;
 ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS vanished_run_id BIGINT;
+ALTER TABLE occurrences ADD COLUMN IF NOT EXISTS restored_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_occurrences_vanished
     ON occurrences (vanished_at) WHERE vanished_at IS NOT NULL;
 

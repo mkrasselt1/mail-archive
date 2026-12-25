@@ -35,6 +35,7 @@
                 {%- if h.kind == 'archived' %}📥 archiviert
                 {%- elif h.kind == 'vanished' %}🗑 an der Quelle verschwunden
                 {%- elif h.kind == 'reappeared' %}↩ wieder aufgetaucht
+                {%- elif h.kind == 'restored' %}♻ wiederhergestellt (IMAP APPEND)
                 {%- else %}{{ h.kind }}{% endif %}</span>
             <span class="histwhere">{{ h.account }}/{{ h.folder }}{% if h.uid %} · UID {{ h.uid }}{% endif %}</span>
         </li>

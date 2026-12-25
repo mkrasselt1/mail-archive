@@ -433,6 +433,7 @@ def changes(
     request: Request,
     account: str = Query(""),
     kind: str = Query(""),
+    msg: str = Query(""),
     page: int = Query(1, ge=1),
 ):
     assert pool is not None
@@ -454,8 +455,90 @@ def changes(
         "request": request, "accounts": accounts, "account": account,
         "kind": kind, "rows": rows, "counts": counts, "runs": runs,
         "last_check": last_check, "page": page, "total": shown,
-        "has_next": offset + len(rows) < shown, "nav": "changes",
+        "has_next": offset + len(rows) < shown, "msg": msg, "nav": "changes",
     })
+
+
+def _imap_connect(acc: dict):
+    """Login-Verbindung (schreibend moeglich) fuer die Wiederherstellung."""
+    pw = crypto.decrypt(acc["password_enc"])
+    if acc["ssl"]:
+        imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=20)
+    else:
+        imap = imaplib.IMAP4(acc["host"], acc["port"], timeout=20)
+    imap.login(acc["username"], pw)
+    return imap
+
+
+def _do_restore(conn, sha: str, account: str, folder: str, uid: str) -> dict:
+    """Legt eine verschwundene Mail per IMAP APPEND zurueck in ihren Ordner.
+
+    Dies ist der einzige schreibende Zugriff auf die Quelle. Das Archiv selbst
+    wird nicht veraendert; die Fundstelle wird nur als wiederhergestellt vermerkt.
+    """
+    acc = db.get_account_by_name(conn, account)
+    if not acc:
+        return {"ok": False, "msg": f"Konto „{account}“ nicht gefunden."}
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT internaldate, restored_at, raw_path FROM occurrences o "
+            "JOIN messages m ON m.sha256 = o.sha256 "
+            "WHERE o.sha256 = %s AND o.account = %s AND o.folder = %s AND o.uid = %s",
+            (sha, account, folder, uid),
+        )
+        occ = cur.fetchone()
+    if not occ:
+        return {"ok": False, "msg": "Fundstelle nicht gefunden."}
+    if occ["restored_at"] is not None:
+        return {"ok": False, "msg": "Diese Mail wurde bereits wiederhergestellt."}
+    try:
+        raw = storage.read_raw(occ["raw_path"])
+    except FileNotFoundError:
+        return {"ok": False, "msg": "Rohmail fehlt im Store – Wiederherstellen nicht möglich."}
+
+    when = None
+    if occ["internaldate"]:
+        try:
+            when = imaplib.Time2Internaldate(occ["internaldate"].timestamp())
+        except Exception:  # noqa: BLE001
+            when = None
+    try:
+        imap = _imap_connect(acc)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "msg": f"IMAP-Login fehlgeschlagen: {exc}"}
+    try:
+        typ, data = imap.append(f'"{folder}"', "", when, raw)
+    except Exception as exc:  # noqa: BLE001
+        typ, data = "NO", [str(exc).encode()]
+    finally:
+        try:
+            imap.logout()
+        except Exception:  # noqa: BLE001
+            pass
+    if typ != "OK":
+        detail = (data[0].decode("utf-8", "replace") if data and data[0] else "")
+        return {"ok": False, "msg": f"IMAP APPEND fehlgeschlagen ({typ}) {detail}".strip()}
+    db.mark_restored(conn, sha, account, folder, uid)
+    log.info("Wiederhergestellt: %s nach %s/%s", sha[:12], account, folder)
+    return {"ok": True, "msg": f"Mail nach {account}/{folder} zurückgelegt. "
+                               f"Beim nächsten Abruf erscheint sie dort wieder."}
+
+
+@app.post("/changes/restore")
+def changes_restore(
+    sha: str = Form(...),
+    account: str = Form(...),
+    folder: str = Form(...),
+    uid: str = Form(...),
+    back_account: str = Form(""),
+    back_kind: str = Form(""),
+):
+    assert pool is not None
+    with pool.connection() as conn:
+        res = _do_restore(conn, sha, account, folder, uid)
+    from urllib.parse import quote
+    qs = f"account={quote(back_account)}&kind={quote(back_kind)}&msg={quote(res['msg'])}"
+    return RedirectResponse(f"/changes?{qs}", status_code=303)
 
 
 # --------------------------------------------------------------------------

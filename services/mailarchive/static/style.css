@@ -265,3 +265,13 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
 .hist-vanished .histkind { color: #ffa7a7; }
 .hist-reappeared .histkind { color: #9fe7ad; }
 .hist-archived .histkind { color: #9bb8ff; }
+
+/* Wiederherstellen (schreibt an die Quelle) */
+.flash { background: #15361f; border: 1px solid #2e7d46; color: #bff0cc;
+    padding: .55rem .8rem; border-radius: 6px; margin: .6rem 0; font-size: .9rem; }
+.restoreform { display: inline; margin-left: auto; }
+.restorebtn { font-size: .75rem; padding: .18rem .6rem; border-radius: 999px;
+    background: var(--panel2); border: 1px solid #2e7d46; color: #9fe7ad;
+    cursor: pointer; }
+.restorebtn:hover { background: #15361f; }
+.hist-restored .histkind { color: #9fe7ad; }

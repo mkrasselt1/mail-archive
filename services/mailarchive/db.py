@@ -411,6 +411,23 @@ def reconcile_presence(conn, run_id, account, folder, present_uids) -> dict:
     return {"vanished": len(vanished_rows), "reappeared": len(reappeared_rows)}
 
 
+def mark_restored(conn, sha, account, folder, uid, run_id=None) -> bool:
+    """Markiert eine verschwundene Fundstelle als wiederhergestellt (nach IMAP
+    APPEND) und protokolliert ein 'restored'-Ereignis. Die alte UID bleibt weg;
+    die neu angehaengte Kopie bekommt beim naechsten Abruf eine eigene Fundstelle.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE occurrences SET restored_at = now() "
+            "WHERE sha256 = %s AND account = %s AND folder = %s AND uid = %s",
+            (sha, account, folder, uid),
+        )
+        changed = cur.rowcount > 0
+        if changed:
+            _add_fetch_event(cur, run_id, account, folder, uid, sha, "restored")
+    return changed
+
+
 def list_fetch_runs(conn, limit: int = 20) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
@@ -432,8 +449,10 @@ def source_changes(conn, account: str = "", kind: str = "",
 
     moved = die gleiche Mail (sha) liegt im selben Konto noch in einem anderen
     Ordner auf der Quelle -> verschoben; sonst an der Quelle geloescht.
+    Bereits wiederhergestellte Fundstellen (restored_at) werden ausgeblendet.
     """
-    where = ["o.vanished_at IS NOT NULL", "o.source = 'imap'"]
+    where = ["o.vanished_at IS NOT NULL", "o.restored_at IS NULL",
+             "o.source = 'imap'"]
     params: dict = {"limit": limit, "offset": offset}
     if account:
         where.append("o.account = %(account)s")
@@ -468,7 +487,8 @@ def source_changes(conn, account: str = "", kind: str = "",
 
 def count_source_changes(conn, account: str = "") -> dict:
     """Anzahl verschwundener Fundstellen, getrennt nach verschoben/geloescht."""
-    where = ["o.vanished_at IS NOT NULL", "o.source = 'imap'"]
+    where = ["o.vanished_at IS NOT NULL", "o.restored_at IS NULL",
+             "o.source = 'imap'"]
     params: dict = {}
     if account:
         where.append("o.account = %(account)s")
@@ -545,6 +565,12 @@ def list_accounts(conn, only_enabled: bool = False) -> list[dict]:
 def get_account(conn, account_id: int) -> dict | None:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM accounts WHERE id = %s", (account_id,))
+        return cur.fetchone()
+
+
+def get_account_by_name(conn, name: str) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM accounts WHERE name = %s", (name,))
         return cur.fetchone()
 
 
