@@ -1,5 +1,6 @@
 """Datenbankzugriff (PostgreSQL via psycopg 3)."""
 import logging
+import re
 import time
 from importlib import resources
 
@@ -33,16 +34,73 @@ def connect(retries: int = 30, delay: float = 2.0) -> psycopg.Connection:
 _SCHEMA_LOCK_KEY = 48213571
 
 
+def _split_statements(sql: str) -> list[str]:
+    """Teilt ein SQL-Skript an Semikolons auf Top-Ebene.
+
+    Beruecksichtigt Zeilenkommentare (-- ...), einfache Strings ('...', ''
+    als Escape) und Dollar-Quoting ($$ ... $$ / $tag$ ... $tag$), damit auch
+    DO-Bloecke mit inneren Semikolons korrekt erhalten bleiben.
+    """
+    s = "\n".join(
+        line for line in sql.splitlines() if not line.lstrip().startswith("--")
+    )
+    stmts, buf = [], []
+    i, n = 0, len(s)
+    in_squote = False
+    dollar_tag = None
+    while i < n:
+        c = s[i]
+        if dollar_tag:
+            if s.startswith(dollar_tag, i):
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = None
+                continue
+            buf.append(c)
+            i += 1
+            continue
+        if in_squote:
+            buf.append(c)
+            if c == "'":
+                if i + 1 < n and s[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                    continue
+                in_squote = False
+            i += 1
+            continue
+        if c == "'":
+            in_squote = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == "$":
+            m = re.match(r"\$[A-Za-z0-9_]*\$", s[i:])
+            if m:
+                dollar_tag = m.group(0)
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                continue
+        if c == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                stmts.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
 def init_schema(conn: psycopg.Connection) -> None:
     sql = resources.files("mailarchive").joinpath("schema.sql").read_text(
         encoding="utf-8"
     )
-    # Volle Kommentarzeilen (-- ...) entfernen, damit ein Semikolon in einem
-    # Kommentar das Statement-Splitting nicht zerlegt.
-    cleaned = "\n".join(
-        line for line in sql.splitlines() if not line.lstrip().startswith("--")
-    )
-    statements = [s for s in (st.strip() for st in cleaned.split(";")) if s]
+    statements = _split_statements(sql)
     with conn.cursor() as cur:
         # Nur ein Dienst darf das Schema gleichzeitig initialisieren.
         cur.execute("SELECT pg_advisory_lock(%s)", (_SCHEMA_LOCK_KEY,))
@@ -101,12 +159,13 @@ def upsert_message(conn, sha, rel_path, size, meta) -> bool:
             INSERT INTO messages (
                 sha256, message_id, thread_id, subject, from_addr, from_name,
                 to_addrs, cc_addrs, date_sent, size_bytes, has_attachments,
-                attachment_names, body_text, headers, raw_path
+                attachment_names, body_text, attachment_text, headers, raw_path
             ) VALUES (
                 %(sha)s, %(message_id)s, %(thread_id)s, %(subject)s,
                 %(from_addr)s, %(from_name)s, %(to_addrs)s, %(cc_addrs)s,
                 %(date_sent)s, %(size)s, %(has_attachments)s,
-                %(attachment_names)s, %(body_text)s, %(headers)s, %(raw_path)s
+                %(attachment_names)s, %(body_text)s, %(attachment_text)s,
+                %(headers)s, %(raw_path)s
             )
             ON CONFLICT (sha256) DO NOTHING
             """,
@@ -124,11 +183,49 @@ def upsert_message(conn, sha, rel_path, size, meta) -> bool:
                 "has_attachments": meta.get("has_attachments", False),
                 "attachment_names": meta.get("attachment_names"),
                 "body_text": meta.get("body_text"),
+                "attachment_text": meta.get("attachment_text"),
                 "headers": Json(meta.get("headers")),
                 "raw_path": rel_path,
             },
         )
         return cur.rowcount > 0
+
+
+def messages_to_reindex(conn, limit: int | None = None) -> list[dict]:
+    """Nachrichten mit Anhaengen, deren Anhangstext noch fehlt (fuer Reindex)."""
+    sql = (
+        "SELECT sha256, raw_path FROM messages "
+        "WHERE has_attachments AND attachment_text IS NULL ORDER BY id"
+    )
+    params: tuple = ()
+    if limit:
+        sql += " LIMIT %s"
+        params = (limit,)
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
+def count_messages_to_reindex(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS c FROM messages "
+            "WHERE has_attachments AND attachment_text IS NULL"
+        )
+        return cur.fetchone()["c"]
+
+
+def set_attachment_text(conn, sha: str, text: str | None) -> None:
+    """Setzt den Anhangstext einer Nachricht (fts aktualisiert sich automatisch).
+
+    Leerer Text wird als Leerstring gespeichert, damit die Nachricht nicht
+    erneut fuer den Reindex aufgesammelt wird.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE messages SET attachment_text = %s WHERE sha256 = %s",
+            (text if text else "", sha),
+        )
 
 
 def add_occurrence(conn, sha, account, folder, source, uid="",

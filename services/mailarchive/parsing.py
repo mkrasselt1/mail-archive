@@ -158,6 +158,112 @@ def extract_body_text(msg) -> str:
     return body
 
 
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", text)).strip()
+
+
+def _pdf_to_text(data: bytes) -> str:
+    try:
+        import io
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(data))
+        parts = []
+        for page in reader.pages:
+            try:
+                parts.append(page.extract_text() or "")
+            except Exception:  # noqa: BLE001
+                continue
+        return "\n".join(parts)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# Welche OOXML-Teile Text enthalten (Word/Excel/PowerPoint).
+_OOXML_PARTS = re.compile(
+    r"^(word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml"
+    r"|xl/sharedStrings\.xml"
+    r"|ppt/(slides|notesSlides)/[^/]+\.xml)$"
+)
+
+
+def _ooxml_to_text(data: bytes) -> str:
+    try:
+        import io
+        import zipfile
+        out = []
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for name in z.namelist():
+                if not _OOXML_PARTS.match(name):
+                    continue
+                try:
+                    xml = z.read(name).decode("utf-8", "replace")
+                except Exception:  # noqa: BLE001
+                    continue
+                # Absatz-/Zeilen-Tags zu Umbruechen, restliche Tags entfernen.
+                xml = re.sub(r"<(w:p|a:p|w:br|a:br|w:tab)\b[^>]*>", "\n", xml)
+                out.append(re.sub(r"<[^>]+>", " ", xml))
+        return _collapse_ws("\n".join(out))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _text_to_text(data: bytes, part) -> str:
+    charset = part.get_content_charset() or "utf-8"
+    try:
+        return data.decode(charset, "replace")
+    except Exception:  # noqa: BLE001
+        return data.decode("utf-8", "replace")
+
+
+def _extract_one(filename: str, ctype: str, part) -> str:
+    """Text eines einzelnen Anhangs je nach Typ extrahieren (best effort)."""
+    try:
+        data = part.get_payload(decode=True) or b""
+    except Exception:  # noqa: BLE001
+        return ""
+    if not data or len(data) > config.MAX_ATTACH_BYTES:
+        return ""
+    name = (filename or "").lower()
+    ctype = (ctype or "").lower()
+    if ctype == "application/pdf" or name.endswith(".pdf"):
+        return _pdf_to_text(data)
+    if ("openxmlformats-officedocument" in ctype
+            or name.endswith((".docx", ".xlsx", ".pptx"))):
+        return _ooxml_to_text(data)
+    if ctype.startswith("text/") or name.endswith(
+            (".txt", ".csv", ".md", ".log", ".json", ".xml", ".html", ".htm")):
+        txt = _text_to_text(data, part)
+        if name.endswith((".html", ".htm")) or ctype == "text/html":
+            txt = html_to_text(txt)
+        return txt
+    return ""
+
+
+def extract_attachment_text(msg) -> str:
+    """Durchsuchbaren Text aus allen Anhaengen zusammenfuehren (gedeckelt).
+
+    PDF (pypdf), Office-OOXML (docx/xlsx/pptx) und Text-Anhaenge werden
+    unterstuetzt; andere Typen (Bilder, Altformate) werden uebersprungen.
+    Fehler bei einem Anhang beeintraechtigen das Einspeichern nie.
+    """
+    chunks: list[str] = []
+    total = 0
+    for _idx, part, filename, ctype in iter_attachments(msg):
+        text = _extract_one(filename, ctype, part)
+        if not text:
+            continue
+        if filename:
+            chunks.append(f"[{filename}]")
+        chunks.append(text)
+        total += len(text)
+        if total >= config.MAX_ATTACH_CHARS:
+            break
+    combined = _collapse_ws("\n".join(chunks))
+    if len(combined) > config.MAX_ATTACH_CHARS:
+        combined = combined[: config.MAX_ATTACH_CHARS]
+    return combined
+
+
 def _parse_date(value: str | None):
     if not value:
         return None
@@ -225,5 +331,6 @@ def parse(raw: bytes) -> dict:
         "has_attachments": bool(attachments),
         "attachment_names": attachment_names or None,
         "body_text": extract_body_text(msg),
+        "attachment_text": (extract_attachment_text(msg) or None) if attachments else None,
         "headers": headers,
     }

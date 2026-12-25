@@ -13,6 +13,11 @@ CONFIG_PATH = os.environ.get("CONFIG_PATH", "/config/accounts.yml")
 # Groesste body_text-Laenge, die indexiert/gespeichert wird (Schutz vor Extremfaellen).
 MAX_BODY_CHARS = int(os.environ.get("MAX_BODY_CHARS", "2000000"))
 
+# Anhang-Volltext: groesster zu verarbeitender Anhang (Rohbytes) und maximale
+# Gesamtlaenge des aus allen Anhaengen extrahierten Textes pro Mail.
+MAX_ATTACH_BYTES = int(os.environ.get("MAX_ATTACH_BYTES", str(30 * 1024 * 1024)))
+MAX_ATTACH_CHARS = int(os.environ.get("MAX_ATTACH_CHARS", "1000000"))
+
 
 def load_config() -> dict:
     """Liest accounts.yml. Fehlt die Datei, wird eine leere Konfig geliefert."""

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS messages (
     has_attachments  BOOLEAN NOT NULL DEFAULT FALSE,
     attachment_names TEXT,
     body_text        TEXT,
+    attachment_text  TEXT,                          -- aus Anhaengen extrahierter Volltext
     headers          JSONB,
     raw_path         TEXT NOT NULL,                 -- Pfad der .eml im Store (relativ)
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -26,11 +27,41 @@ CREATE TABLE IF NOT EXISTS messages (
             coalesce(from_addr, '') || ' ' || coalesce(from_name, '') || ' ' ||
             coalesce(to_addrs, '') || ' ' || coalesce(cc_addrs, '')), 'B') ||
         setweight(to_tsvector('german', coalesce(attachment_names, '')), 'C') ||
-        setweight(to_tsvector('german', coalesce(body_text, '')), 'D')
+        setweight(to_tsvector('german',
+            coalesce(body_text, '') || ' ' || coalesce(attachment_text, '')), 'D')
     ) STORED
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_fts        ON messages USING GIN (fts);
+
+-- Migration fuer Bestands-DBs: Anhang-Volltext ergaenzen und fts neu aufbauen,
+-- falls die vorhandene fts-Definition attachment_text noch nicht enthaelt.
+-- Idempotent: laeuft bei jedem Start, baut fts aber nur einmal um.
+DO $migrate_attach$
+BEGIN
+    ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_text TEXT;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attrdef d
+        JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE a.attrelid = 'messages'::regclass
+          AND a.attname = 'fts'
+          AND pg_get_expr(d.adbin, d.adrelid) LIKE '%attachment_text%'
+    ) THEN
+        ALTER TABLE messages DROP COLUMN IF EXISTS fts;
+        ALTER TABLE messages ADD COLUMN fts tsvector GENERATED ALWAYS AS (
+            setweight(to_tsvector('german', coalesce(subject, '')), 'A') ||
+            setweight(to_tsvector('german',
+                coalesce(from_addr, '') || ' ' || coalesce(from_name, '') || ' ' ||
+                coalesce(to_addrs, '') || ' ' || coalesce(cc_addrs, '')), 'B') ||
+            setweight(to_tsvector('german', coalesce(attachment_names, '')), 'C') ||
+            setweight(to_tsvector('german',
+                coalesce(body_text, '') || ' ' || coalesce(attachment_text, '')), 'D')
+        ) STORED;
+        CREATE INDEX IF NOT EXISTS idx_messages_fts ON messages USING GIN (fts);
+    END IF;
+END
+$migrate_attach$;
+
 CREATE INDEX IF NOT EXISTS idx_messages_thread     ON messages (thread_id);
 CREATE INDEX IF NOT EXISTS idx_messages_message_id ON messages (message_id);
 CREATE INDEX IF NOT EXISTS idx_messages_date       ON messages (date_sent DESC);

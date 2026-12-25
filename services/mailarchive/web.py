@@ -9,6 +9,7 @@ import email
 import imaplib
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from email import policy
 from pathlib import Path
@@ -555,6 +556,54 @@ def settings_fetch_now():
     return {"ok": True,
             "msg": f"Sofort-Abruf für {n} aktive(s) Konto(en) angestoßen. "
                    f"Der Fetcher läuft im Hintergrund – Treffer erscheinen in der Suche."}
+
+
+_reindex_lock = threading.Lock()
+_reindex_status = {"running": False, "done": 0, "total": 0, "failed": 0}
+
+
+def _reindex_worker():
+    conn = db.connect()
+    try:
+        rows = db.messages_to_reindex(conn)
+        _reindex_status.update(total=len(rows), done=0, failed=0)
+        for row in rows:
+            try:
+                raw = storage.read_raw(row["raw_path"])
+                meta = parsing.parse(raw)
+                db.set_attachment_text(conn, row["sha256"], meta.get("attachment_text"))
+                _reindex_status["done"] += 1
+            except Exception:  # noqa: BLE001
+                _reindex_status["failed"] += 1
+                log.exception("Anhang-Reindex fehlgeschlagen fuer %s",
+                              row["sha256"][:12])
+    finally:
+        conn.close()
+        _reindex_status["running"] = False
+
+
+@app.post("/settings/reindex-attachments")
+def settings_reindex_attachments():
+    assert pool is not None
+    with _reindex_lock:
+        if _reindex_status["running"]:
+            return {"ok": False, "running": True,
+                    "msg": f"Reindex läuft bereits "
+                           f"({_reindex_status['done']}/{_reindex_status['total']})."}
+        with pool.connection() as conn:
+            pending = db.count_messages_to_reindex(conn)
+        if pending == 0:
+            return {"ok": True, "running": False,
+                    "msg": "Nichts zu tun – alle Anhänge sind bereits indexiert."}
+        _reindex_status.update(running=True, done=0, total=pending, failed=0)
+        threading.Thread(target=_reindex_worker, daemon=True).start()
+    return {"ok": True, "running": True,
+            "msg": f"Anhang-Reindex für {pending} Mail(s) gestartet – läuft im Hintergrund."}
+
+
+@app.get("/settings/reindex-status")
+def settings_reindex_status():
+    return dict(_reindex_status)
 
 
 # --------------------------------------------------------------------------

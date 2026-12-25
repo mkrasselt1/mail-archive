@@ -35,7 +35,11 @@ Erfasst wird auf **zwei** Wegen gleichzeitig:
 - **Verlauf (Threads).** Nachrichten werden über `References` / `In-Reply-To`
   zu Threads gruppiert und chronologisch dargestellt.
 - **PostgreSQL** hält Metadaten + Volltext-Index (deutsches Wörterbuch mit
-  Stemming, gewichtet: Betreff > Adressen > Anhangsnamen > Text).
+  Stemming, gewichtet: Betreff > Adressen > Anhangsnamen > Nachrichtentext &
+  Anhang-Inhalt).
+- **Robuster Start.** Die Schema-Initialisierung ist über einen Postgres-
+  Advisory-Lock serialisiert, sodass die drei Dienste beim gleichzeitigen Start
+  nicht kollidieren.
 
 ## Komponenten
 
@@ -93,6 +97,11 @@ sind inkrementell (nur neue UIDs).
   Für Gmail/Google ein **App-Passwort** erzeugen (2FA erforderlich).
 - Das **Abruf-Intervall** und der Standard **„Suche über alle Konten"** stehen
   ebenfalls unter *Einstellungen → Allgemein*.
+- **„⟳ Jetzt sichern"** stößt sofort einen Abruf aller aktiven Konten an, ohne
+  auf das Intervall zu warten (weckt den Fetcher per `LISTEN/NOTIFY`).
+- **„🔎 Anhänge neu indizieren"** extrahiert den Textinhalt der Anhänge bereits
+  archivierter Mails nachträglich (läuft im Hintergrund mit Fortschrittsanzeige).
+  Neu eingehende Mails werden automatisch mit Anhang-Inhalt indexiert.
 
 Änderungen greifen beim nächsten Fetcher-Durchlauf automatisch (kein Neustart).
 
@@ -135,14 +144,17 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
 
 ## Bedienung (Web-UI)
 
-- **Suche** (`/`): Volltext über Betreff, Absender/Empfänger, Text und
-  Anhangsnamen (deutsches Stemming, `websearch`-Syntax:
+- **Suche** (`/`): Volltext über Betreff, Absender/Empfänger, Nachrichtentext,
+  Anhangsnamen und den **Textinhalt von Anhängen** (PDF, Office, Text)
+  (deutsches Stemming, `websearch`-Syntax:
   `rechnung -storno "exakte phrase"`). Filter für **Konto**, **Richtung**
   (ein-/ausgehend) und **Datumsbereich**. Der Schalter **„Alle Konten
   durchsuchen"** wechselt zwischen kontoübergreifender Suche und Einschränkung
   auf ein Konto (Standard einstellbar).
-- **Postfach** (`/mailbox`): stellt das Postfach eines Kontos nach – Ordnerbaum
-  mit Zählern und Nachrichtenliste. Entweder **komplett** oder mit **„Stand zum
+- **Postfach** (`/mailbox`): stellt das Postfach eines Kontos nach – die Ordner
+  werden am Trennzeichen (`.` wie bei Dovecot, `/` wie bei Gmail) aufgeteilt und
+  als eingerückter **Ordnerbaum** mit Zählern dargestellt, dazu die
+  Nachrichtenliste. Entweder **komplett** oder mit **„Stand zum
   Datum"** (nur Nachrichten bis zu diesem Tag; angenähert über das Sendedatum,
   da keine historischen Ordnerbewegungen gespeichert werden).
 - **Zeitachse** (`/timeline`): alle Nachrichten im zeitlichen Verlauf, **zwei
@@ -174,9 +186,10 @@ docker run --rm -v mail-archive_maildata:/data -v ${PWD}:/backup alpine tar czf 
 
 - **Threading** ist header-basiert (References/In-Reply-To, Betreff-Fallback) und
   nicht das volle JWZ-Verfahren – in Randfällen können Threads auseinanderfallen.
-- **Anhangs-Inhalte** (PDF/DOCX-Text) werden noch **nicht** indexiert, nur die
-  Dateinamen. Erweiterbar über einen Extraktor (z. B. `textract`/`tika`) der
-  `attachment_names`/`body_text` ergänzt.
+- **Anhangs-Inhalte** werden indexiert für **PDF** (`pypdf`), **Office-OOXML**
+  (`docx`/`xlsx`/`pptx`) und **Text**-Anhänge. Noch **nicht** abgedeckt:
+  gescannte/Bild-PDFs (bräuchten OCR), Altformate (`.doc`/`.xls`/`.ppt`) sowie
+  Bilder. Für den Bestand einmalig *„Anhänge neu indizieren"* ausführen.
 - **Verschlüsselte Mails** (S/MIME, PGP) werden als verschlüsselte Bytes
   archiviert; der durchsuchbare Text ist dann entsprechend leer.
 - Für sehr große Bestände oder Tippfehler-Toleranz könnte man die Suche auf

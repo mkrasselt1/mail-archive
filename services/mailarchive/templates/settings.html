@@ -26,6 +26,13 @@
         <button type="button" onclick="fetchNow(this)">⟳ Jetzt sichern</button>
         <span class="testresult" id="fetchnow-result"></span>
     </div>
+    <div class="accactions fetchnow">
+        <button type="button" onclick="reindexAttachments(this)">🔎 Anhänge neu indizieren</button>
+        <span class="testresult" id="reindex-result"></span>
+    </div>
+    <p class="hint">Durchsucht werden Betreff, Absender/Empfänger, Anhang-Dateinamen,
+    Nachrichtentext und – nach dem Indizieren – der Textinhalt von PDF-, Office-
+    (docx/xlsx/pptx) und Text-Anhängen.</p>
 </section>
 
 <section class="card">
@@ -109,6 +116,36 @@ async function fetchNow(btn) {
     } catch (e) {
         out.textContent = '✗ ' + e; out.className = 'testresult fail';
     } finally { btn.disabled = false; }
+}
+async function reindexAttachments(btn) {
+    const out = document.getElementById('reindex-result');
+    btn.disabled = true; out.className = 'testresult'; out.textContent = 'starte…';
+    try {
+        const r = await fetch('/settings/reindex-attachments', {method: 'POST'});
+        const j = await r.json();
+        out.textContent = (j.ok ? '✓ ' : '✗ ') + j.msg;
+        out.className = 'testresult ' + (j.ok ? 'ok' : 'fail');
+        if (j.running) { pollReindex(btn, out); } else { btn.disabled = false; }
+    } catch (e) {
+        out.textContent = '✗ ' + e; out.className = 'testresult fail'; btn.disabled = false;
+    }
+}
+async function pollReindex(btn, out) {
+    try {
+        const r = await fetch('/settings/reindex-status');
+        const s = await r.json();
+        if (s.running) {
+            out.textContent = `läuft… ${s.done}/${s.total}` + (s.failed ? ` (${s.failed} Fehler)` : '');
+            out.className = 'testresult';
+            setTimeout(() => pollReindex(btn, out), 1500);
+        } else {
+            out.textContent = `✓ fertig: ${s.done}/${s.total} indexiert` + (s.failed ? `, ${s.failed} Fehler` : '');
+            out.className = 'testresult ok';
+            btn.disabled = false;
+        }
+    } catch (e) {
+        out.textContent = '✗ ' + e; out.className = 'testresult fail'; btn.disabled = false;
+    }
 }
 </script>
 {% endblock %}
