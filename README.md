@@ -37,6 +37,13 @@ Erfasst wird auf **zwei** Wegen gleichzeitig:
 - **PostgreSQL** hält Metadaten + Volltext-Index (deutsches Wörterbuch mit
   Stemming, gewichtet: Betreff > Adressen > Anhangsnamen > Nachrichtentext &
   Anhang-Inhalt).
+- **Fetch-Historie.** Jeder Abruf wird protokolliert (`fetch_runs`). Dabei
+  gleicht der Fetcher je Ordner die komplette aktuelle IMAP-UID-Liste gegen die
+  bereits archivierten Fundstellen ab. Fehlt eine Mail plötzlich an der Quelle,
+  wird die Fundstelle als **verschwunden** markiert (`occurrences.vanished_at`)
+  und ein Ereignis geschrieben (`fetch_events`). Das Archiv selbst bleibt
+  unverändert – die Rohmail ist weiterhin da. Geschrieben wird nur bei
+  Zustandswechseln, nicht bei jeder unveränderten Mail.
 - **Robuster Start.** Die Schema-Initialisierung ist über einen Postgres-
   Advisory-Lock serialisiert, sodass die drei Dienste beim gleichzeitigen Start
   nicht kollidieren.
@@ -173,8 +180,16 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
   Farben** für eingehend (grün) und ausgehend (orange); Raster Tag/Woche/Monat,
   nach Konto filterbar. Ein Klick auf eine Spalte öffnet die Suche für diesen
   Zeitraum.
-- **Nachricht:** alle Header, Anhänge zum Download, „Rohmail (.eml)" und die
-  Liste der Fundstellen.
+- **Änderungen** (`/changes`): zeigt Mails, die seit der Archivierung **an der
+  Quelle gelöscht oder verschoben** wurden. **Verschoben** = dieselbe Mail
+  (Inhalts-Hash) liegt im selben Konto noch in einem anderen Ordner (es wird
+  angezeigt, wo); **gelöscht** = ganz vom Server verschwunden. Nach Konto und
+  Art filterbar, mit einer Tabelle der letzten Abrufe. Das Archiv bleibt
+  unberührt – die Rohmail ist über die Nachricht weiter abrufbar.
+- **Nachricht:** alle Header, Anhänge zum Download, „Rohmail (.eml)", die Liste
+  der Fundstellen und – unter **„Verlauf an der Quelle"** – die Historie je
+  Fundstelle über die Abrufe hinweg (archiviert / an der Quelle verschwunden /
+  wieder aufgetaucht).
 - **Verlauf:** zeigt den ganzen Thread chronologisch; Varianten sind markiert.
 
 ## Datensicherung
@@ -207,6 +222,14 @@ docker run --rm -v mail-archive_maildata:/data -v ${PWD}:/backup alpine tar czf 
 - Für sehr große Bestände oder Tippfehler-Toleranz könnte man die Suche auf
   **Meilisearch/Elasticsearch** umstellen; das Datenmodell (Store + occurrences)
   bleibt gleich.
+- **Wiederherstellen an der Quelle.** Die Fetch-Historie erkennt gelöschte/
+  verschobene Mails bereits; ein optionaler nächster Schritt wäre ein
+  „Wiederherstellen"-Knopf, der eine verschwundene Mail per IMAP `APPEND` zurück
+  in den Ordner legt. Das wäre der **einzige schreibende** Zugriff auf die Quelle
+  und daher bewusst noch nicht umgesetzt.
+- Die Lösch-/Verschoben-Erkennung vergleicht UIDs pro Ordner; bei einem
+  `UIDVALIDITY`-Wechsel (Server nummeriert neu) wird der Abgleich für den
+  betroffenen Ordner in diesem Lauf übersprungen, um Fehlalarme zu vermeiden.
 
 ## Projektstruktur
 
@@ -220,7 +243,7 @@ mail-archive/
    ├─ Dockerfile
    ├─ requirements.txt
    └─ mailarchive/
-      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Konten, Settings)
+      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Fetch-Historie, Konten, Settings)
       ├─ config.py         # ENV + accounts.yml
       ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
       ├─ storage.py        # content-addressed .eml-Store
@@ -229,7 +252,7 @@ mail-archive/
       ├─ ingest.py         # gemeinsamer Einspeicher-Pfad
       ├─ fetcher.py        # IMAP-Polling (read-only), Konten aus DB
       ├─ journal.py        # SMTP-Empfänger
-      ├─ web.py            # FastAPI-UI: Suche, Postfach, Zeitachse, Einstellungen
-      ├─ templates/        # base, search, thread, message, mailbox, timeline, settings
+      ├─ web.py            # FastAPI-UI: Suche, Postfach, Zeitachse, Änderungen, Einstellungen
+      ├─ templates/        # base, search, thread, message, mailbox, timeline, changes, settings
       └─ static/
 ```
