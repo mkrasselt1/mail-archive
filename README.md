@@ -196,6 +196,39 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
   Fundstelle über die Abrufe hinweg (archiviert / an der Quelle verschwunden /
   wieder aufgetaucht).
 - **Verlauf:** zeigt den ganzen Thread chronologisch; Varianten sind markiert.
+- **Abmelden:** ist der Zugriffsschutz aktiv, steht oben rechts der angemeldete
+  Benutzer mit **„⎋"** zum Abmelden (siehe *Zugriffsschutz*).
+
+## Zugriffsschutz (Web-UI)
+
+Das Web-UI kann mit **Benutzername + Passwort** geschützt werden. Ist ein Zugang
+gesetzt, landet jeder Aufruf zunächst auf der **Anmeldeseite** (`/login`); nach
+erfolgreicher Anmeldung wird ein **signiertes Session-Cookie** gesetzt
+(HMAC-SHA256, Schlüssel aus `CONFIG_SECRET`, 14 Tage gültig, `HttpOnly` +
+`SameSite=Lax`). Weil der Schlüssel aus `CONFIG_SECRET` kommt, bleiben Logins
+über Neustarts und Deployments hinweg gültig.
+
+- **Verwaltung:** *Einstellungen → Zugriffsschutz*. Dort Benutzernamen und
+  Passwort festlegen bzw. ändern (zum Ändern ist das aktuelle Passwort nötig)
+  oder den Schutz wieder deaktivieren. Das Passwort wird als **pbkdf2-SHA256-Hash**
+  in der `settings`-Tabelle abgelegt – im Klartext ist es nirgends gespeichert.
+- **Offen bei leerem Zugang:** solange kein Benutzer/Passwort gesetzt ist, ist das
+  UI **ohne Anmeldung** erreichbar (so sperrt ein frisches Deployment niemanden
+  aus). In den Einstellungen weist dann ein Hinweis darauf hin.
+- **Immer offen** bleiben nur `/healthz` (für den Container-Healthcheck) und
+  `/static` (CSS).
+- **Erreichbarkeit:** der Web-Port ist in `docker-compose.yml` an `127.0.0.1`
+  gebunden, also **nicht** aus dem LAN erreichbar – Zugriff per SSH-Tunnel oder
+  lokal auf dem Docker-Host. Der Zugriffsschutz ist damit zusätzliche
+  Absicherung (Defense-in-Depth); für Zugriff über HTTPS gehört das UI hinter
+  einen TLS-Reverse-Proxy.
+
+Den **ersten** Zugang setzt man einmalig direkt im Container (danach in den
+Einstellungen änderbar):
+
+```powershell
+docker compose exec web python -c "from mailarchive import db, auth; auth.set_credentials(db.connect(), 'BENUTZER', 'PASSWORT')"
+```
 
 ## Wiederherstellen an der Quelle (einziger schreibender Zugriff)
 
@@ -261,13 +294,14 @@ mail-archive/
       ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Fetch-Historie, Konten, Settings)
       ├─ config.py         # ENV + accounts.yml
       ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
+      ├─ auth.py           # Zugriffsschutz: Login, pbkdf2-Hash, Session-Cookie
       ├─ storage.py        # content-addressed .eml-Store
       ├─ parsing.py        # Header/Text/Anhänge/Thread + Richtungserkennung
       ├─ db.py             # PostgreSQL-Zugriff (Nachrichten, Konten, Settings)
       ├─ ingest.py         # gemeinsamer Einspeicher-Pfad
       ├─ fetcher.py        # IMAP-Polling (read-only), Konten aus DB
       ├─ journal.py        # SMTP-Empfänger
-      ├─ web.py            # FastAPI-UI: Suche, Postfach, Zeitachse, Änderungen, Einstellungen
-      ├─ templates/        # base, search, thread, message, mailbox, timeline, changes, settings
+      ├─ web.py            # FastAPI-UI: Login, Suche, Postfach, Zeitachse, Änderungen, Einstellungen
+      ├─ templates/        # base, login, search, thread, message, mailbox, timeline, changes, settings
       └─ static/
 ```
