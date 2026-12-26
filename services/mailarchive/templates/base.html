@@ -16,6 +16,9 @@
         <a href="/changes" class="{{ 'active' if nav == 'changes' else '' }}">Änderungen</a>
         <a href="/settings" class="{{ 'active' if nav == 'settings' else '' }}">Einstellungen</a>
     </nav>
+    {% if request.state.auth_on and request.state.user %}
+    <a class="logout" href="/logout" title="Abmelden">⎋ {{ request.state.user }}</a>
+    {% endif %}
 </header>
 <main>
     {% block content %}{% endblock %}

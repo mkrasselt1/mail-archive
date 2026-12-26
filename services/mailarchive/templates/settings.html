@@ -48,6 +48,46 @@
 </section>
 
 <section class="card">
+    <h2>Zugriffsschutz
+        {% if auth_on %}<span class="pill on">aktiv</span>
+        {% else %}<span class="pill off">aus</span>{% endif %}
+    </h2>
+    {% if auth_on %}
+    <p class="hint">Das Web-UI ist mit Benutzername und Passwort geschützt.
+    Zum Ändern bitte das aktuelle Passwort eingeben.</p>
+    {% else %}
+    <p class="hint warn">Das Web-UI ist derzeit <strong>ohne Anmeldung</strong>
+    erreichbar. Lege einen Benutzernamen und ein Passwort fest, um es zu schützen.</p>
+    {% endif %}
+    <form action="/settings/auth" method="post" class="gridform">
+        <label>Benutzername
+            <input name="username" value="{{ auth_user }}" autocomplete="username" required>
+        </label>
+        {% if auth_on %}
+        <label>Aktuelles Passwort
+            <input type="password" name="current_password" autocomplete="current-password"
+                   placeholder="zum Bestätigen von Änderungen">
+        </label>
+        {% endif %}
+        <label>{{ 'Neues Passwort' if auth_on else 'Passwort' }}
+            <input type="password" name="new_password" autocomplete="new-password"
+                   placeholder="{{ 'leer = unverändert' if auth_on else 'mind. 6 Zeichen' }}">
+        </label>
+        <label>{{ 'Neues Passwort (Wdh.)' if auth_on else 'Passwort (Wdh.)' }}
+            <input type="password" name="new_password2" autocomplete="new-password">
+        </label>
+        <button type="submit">{{ 'Speichern' if auth_on else 'Schutz aktivieren' }}</button>
+    </form>
+    {% if auth_on %}
+    <form action="/settings/auth/disable" method="post" class="accactions"
+          onsubmit="return confirm('Zugriffsschutz wirklich deaktivieren? Das Web-UI ist danach ohne Anmeldung erreichbar.');">
+        <input type="password" name="current_password" placeholder="Aktuelles Passwort" required>
+        <button type="submit" class="danger">Schutz deaktivieren</button>
+    </form>
+    {% endif %}
+</section>
+
+<section class="card">
     <h2>Konten</h2>
     {% for a in accounts %}
     <form action="/settings/account" method="post" class="accform">

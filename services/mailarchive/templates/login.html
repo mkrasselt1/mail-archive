@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Anmelden · Mail-Archiv</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="loginpage">
+<main class="loginwrap">
+    <form class="loginbox" action="/login" method="post">
+        <div class="loginbrand">📬 Mail-Archiv</div>
+        {% if error %}<div class="loginerror">Benutzername oder Passwort falsch.</div>{% endif %}
+        <input type="hidden" name="next" value="{{ next }}">
+        <label>Benutzername
+            <input name="username" autocomplete="username" autofocus required>
+        </label>
+        <label>Passwort
+            <input type="password" name="password" autocomplete="current-password" required>
+        </label>
+        <button type="submit">Anmelden</button>
+    </form>
+</main>
+</body>
+</html>

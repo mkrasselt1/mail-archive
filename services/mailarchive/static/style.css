@@ -275,3 +275,44 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
     cursor: pointer; }
 .restorebtn:hover { background: #15361f; }
 .hist-restored .histkind { color: #9fe7ad; }
+
+/* --- Zugriffsschutz: Nav-Abmelden, Status-Pille, Login-Seite --- */
+.logout {
+    white-space: nowrap; padding: .35rem .7rem; border-radius: 8px;
+    border: 1px solid var(--border); color: var(--muted); font-size: .88rem;
+}
+.logout:hover { background: var(--panel2); color: var(--fg); text-decoration: none; }
+.pill {
+    font-size: .7rem; font-weight: 600; padding: .12rem .55rem; border-radius: 999px;
+    vertical-align: middle; margin-left: .5rem;
+}
+.pill.on { background: #16351f; border: 1px solid #2c6b3c; color: #b9f5c9; }
+.pill.off { background: #3a2a12; border: 1px solid #7a5a1e; color: #f4d79a; }
+.hint.warn { color: #f4d79a; }
+
+.loginpage { min-height: 100vh; background: var(--bg); }
+.loginwrap { display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; padding: 1rem; }
+.loginbox {
+    width: 100%; max-width: 340px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; padding: 1.6rem 1.4rem;
+    display: flex; flex-direction: column; gap: .9rem;
+    box-shadow: 0 18px 50px rgba(0,0,0,.45);
+}
+.loginbrand { font-weight: 700; font-size: 1.25rem; text-align: center; margin-bottom: .3rem; }
+.loginbox label { display: flex; flex-direction: column; gap: .3rem;
+    font-size: .85rem; color: var(--muted); }
+.loginbox input {
+    padding: .6rem .8rem; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel2); color: var(--fg); font-size: 1rem;
+}
+.loginbox button {
+    margin-top: .3rem; padding: .65rem 1rem; border: 0; border-radius: 8px;
+    background: var(--accent); color: #04101f; font-weight: 600; cursor: pointer;
+    font-size: 1rem;
+}
+.loginbox button:hover { filter: brightness(1.08); }
+.loginerror {
+    background: #3a1720; border: 1px solid #7a2e3c; color: #f6b9c4;
+    padding: .55rem .8rem; border-radius: 8px; font-size: .88rem;
+}

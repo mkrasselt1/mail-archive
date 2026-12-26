@@ -13,6 +13,7 @@ import threading
 from contextlib import asynccontextmanager
 from email import policy
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -20,8 +21,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from starlette.concurrency import run_in_threadpool
 
-from . import config, crypto, db, parsing, storage
+from . import auth, config, crypto, db, parsing, storage
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("mailarchive.web")
@@ -52,6 +54,89 @@ app.mount("/static", StaticFiles(directory=_BASE / "static"), name="static")
 templates = Jinja2Templates(directory=str(_BASE / "templates"))
 templates.env.filters["dt"] = lambda v: v.strftime("%Y-%m-%d %H:%M") if v else ""
 templates.env.filters["d"] = lambda v: v.strftime("%Y-%m-%d") if v else ""
+
+
+# --------------------------------------------------------------------------
+# Zugriffsschutz (Login)
+# --------------------------------------------------------------------------
+
+# Offen erreichbar: Login/Logout, Health-Check und statische Dateien (CSS).
+_PUBLIC_PATHS = {"/login", "/logout", "/healthz"}
+_PUBLIC_PREFIXES = ("/static/",)
+
+
+def _safe_next(nxt: str) -> str:
+    """Nur lokale Pfade als Weiterleitungsziel zulassen (kein Open-Redirect)."""
+    if not nxt or not nxt.startswith("/") or nxt.startswith("//"):
+        return "/"
+    return nxt
+
+
+def _auth_context(token: str | None) -> dict:
+    """Synchron (laeuft im Threadpool): Zugriffsschutz-Status + Cookie-Benutzer."""
+    assert pool is not None
+    with pool.connection() as conn:
+        if not auth.credentials_set(conn):
+            return {"configured": False, "user": None}
+        secret = auth.session_secret(conn)
+    return {"configured": True, "user": auth.read_cookie(secret, token)}
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    request.state.user = None
+    request.state.auth_on = False
+    path = request.url.path
+    if path in _PUBLIC_PATHS or any(path.startswith(p) for p in _PUBLIC_PREFIXES):
+        return await call_next(request)
+    ctx = await run_in_threadpool(_auth_context, request.cookies.get(auth.COOKIE))
+    request.state.auth_on = ctx["configured"]
+    request.state.user = ctx["user"]
+    if ctx["configured"] and not ctx["user"]:
+        nxt = request.url.path + (("?" + request.url.query) if request.url.query else "")
+        return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=303)
+    return await call_next(request)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_form(request: Request, next: str = Query("/"), error: str = Query("")):
+    assert pool is not None
+    with pool.connection() as conn:
+        if not auth.credentials_set(conn):
+            return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse("login.html", {
+        "request": request, "next": _safe_next(next), "error": bool(error), "nav": "",
+    })
+
+
+@app.post("/login")
+def login_submit(
+    username: str = Form(...),
+    password: str = Form(...),
+    next: str = Form("/"),
+):
+    assert pool is not None
+    with pool.connection() as conn:
+        if not auth.credentials_set(conn):
+            return RedirectResponse("/", status_code=303)
+        ok = auth.check_login(conn, username, password)
+        secret = auth.session_secret(conn) if ok else None
+    if not ok:
+        return RedirectResponse(
+            f"/login?error=1&next={quote(_safe_next(next), safe='')}", status_code=303)
+    resp = RedirectResponse(_safe_next(next), status_code=303)
+    resp.set_cookie(
+        auth.COOKIE, auth.make_cookie(secret, username.strip()),
+        max_age=auth.MAX_AGE, httponly=True, samesite="lax", path="/",
+    )
+    return resp
+
+
+@app.get("/logout")
+def logout():
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
 
 
 # --------------------------------------------------------------------------
@@ -536,7 +621,6 @@ def changes_restore(
     assert pool is not None
     with pool.connection() as conn:
         res = _do_restore(conn, sha, account, folder, uid)
-    from urllib.parse import quote
     qs = f"account={quote(back_account)}&kind={quote(back_kind)}&msg={quote(res['msg'])}"
     return RedirectResponse(f"/changes?{qs}", status_code=303)
 
@@ -572,6 +656,8 @@ def settings(request: Request, msg: str = Query("")):
         accounts = db.list_accounts(conn)
         poll_interval = db.get_setting(conn, "poll_interval", "300")
         cross_default = _as_bool(db.get_setting(conn, "search_cross_account", "1"))
+        auth_on = auth.credentials_set(conn)
+        auth_user = db.get_setting(conn, "auth_username", "") or ""
     for a in accounts:
         f = a.get("folders")
         a["folders_display"] = "ALL" if (f == "ALL" or f is None) else ", ".join(f)
@@ -580,8 +666,62 @@ def settings(request: Request, msg: str = Query("")):
     return templates.TemplateResponse("settings.html", {
         "request": request, "accounts": accounts, "poll_interval": poll_interval,
         "cross_default": cross_default, "crypto_ok": crypto.available(),
+        "auth_on": auth_on, "auth_user": auth_user,
         "msg": msg, "nav": "settings",
     })
+
+
+@app.post("/settings/auth")
+def settings_auth(
+    username: str = Form(...),
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    new_password2: str = Form(""),
+):
+    """Zugangsdaten fuers Web-UI setzen oder aendern.
+
+    Ist bereits ein Schutz aktiv, ist das aktuelle Passwort noetig. Beim
+    erstmaligen Einrichten genuegen Benutzername + neues Passwort (2x).
+    """
+    assert pool is not None
+    username = username.strip()
+    with pool.connection() as conn:
+        already = auth.credentials_set(conn)
+        if already:
+            cur_user = db.get_setting(conn, "auth_username", "") or ""
+            if not auth.check_login(conn, cur_user, current_password):
+                return RedirectResponse(
+                    "/settings?msg=Aktuelles+Passwort+ist+falsch", status_code=303)
+        if not username:
+            return RedirectResponse(
+                "/settings?msg=Benutzername+fehlt", status_code=303)
+        want_pw = bool(new_password) or not already
+        if want_pw:
+            if len(new_password) < 6:
+                return RedirectResponse(
+                    "/settings?msg=Passwort+zu+kurz+(mind.+6+Zeichen)", status_code=303)
+            if new_password != new_password2:
+                return RedirectResponse(
+                    "/settings?msg=Passwoerter+stimmen+nicht+ueberein", status_code=303)
+            auth.set_credentials(conn, username, new_password)
+            text = "Zugangsdaten+gespeichert"
+        else:
+            auth.set_username(conn, username)
+            text = "Benutzername+geaendert"
+    return RedirectResponse(f"/settings?msg={text}", status_code=303)
+
+
+@app.post("/settings/auth/disable")
+def settings_auth_disable(current_password: str = Form("")):
+    assert pool is not None
+    with pool.connection() as conn:
+        if auth.credentials_set(conn):
+            cur_user = db.get_setting(conn, "auth_username", "") or ""
+            if not auth.check_login(conn, cur_user, current_password):
+                return RedirectResponse(
+                    "/settings?msg=Aktuelles+Passwort+ist+falsch", status_code=303)
+            auth.clear_credentials(conn)
+    return RedirectResponse("/settings?msg=Zugriffsschutz+deaktiviert", status_code=303)
 
 
 @app.post("/settings/global")
