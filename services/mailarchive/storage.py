@@ -38,3 +38,13 @@ def full_path(rel: str) -> str:
 def read_raw(rel: str) -> bytes:
     with open(full_path(rel), "rb") as fh:
         return fh.read()
+
+
+def delete_raw(rel: str) -> bool:
+    """Loescht die Rohdatei aus dem Store (fuer die Archiv-Retention). Fehlt sie
+    schon, ist das kein Fehler. Liefert True, wenn tatsaechlich geloescht wurde."""
+    try:
+        os.remove(full_path(rel))
+        return True
+    except FileNotFoundError:
+        return False

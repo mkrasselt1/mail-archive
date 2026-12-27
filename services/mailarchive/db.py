@@ -596,11 +596,12 @@ def insert_account(conn, data: dict) -> int:
             """
             INSERT INTO accounts
                 (name, host, port, ssl, username, address, password_enc,
-                 folders, exclude_folders, aliases, enabled)
+                 folders, exclude_folders, aliases, enabled,
+                 retention_source, retention_archive)
             VALUES
                 (%(name)s, %(host)s, %(port)s, %(ssl)s, %(username)s, %(address)s,
                  %(password_enc)s, %(folders)s, %(exclude_folders)s, %(aliases)s,
-                 %(enabled)s)
+                 %(enabled)s, %(retention_source)s, %(retention_archive)s)
             RETURNING id
             """,
             {
@@ -608,6 +609,8 @@ def insert_account(conn, data: dict) -> int:
                 "folders": Json(data.get("folders", "ALL")),
                 "exclude_folders": Json(data.get("exclude_folders", [])),
                 "aliases": Json(data.get("aliases", [])),
+                "retention_source": data.get("retention_source") or None,
+                "retention_archive": data.get("retention_archive") or None,
             },
         )
         return cur.fetchone()["id"]
@@ -619,6 +622,8 @@ def update_account(conn, account_id: int, data: dict, set_password: bool) -> Non
         "username = %(username)s", "address = %(address)s",
         "folders = %(folders)s", "exclude_folders = %(exclude_folders)s",
         "aliases = %(aliases)s",
+        "retention_source = %(retention_source)s",
+        "retention_archive = %(retention_archive)s",
         "enabled = %(enabled)s", "updated_at = now()",
     ]
     params = {
@@ -627,6 +632,8 @@ def update_account(conn, account_id: int, data: dict, set_password: bool) -> Non
         "folders": Json(data.get("folders", "ALL")),
         "exclude_folders": Json(data.get("exclude_folders", [])),
         "aliases": Json(data.get("aliases", [])),
+        "retention_source": data.get("retention_source") or None,
+        "retention_archive": data.get("retention_archive") or None,
     }
     if set_password:
         fields.append("password_enc = %(password_enc)s")
@@ -795,3 +802,62 @@ def sha_in_accounts(conn, sha: str, accounts: list[str]) -> bool:
             (sha, list(accounts)),
         )
         return cur.fetchone() is not None
+
+
+# --------------------------------------------------------------------------
+# Aufbewahrung (Retention)
+# --------------------------------------------------------------------------
+
+def delete_archive_expired(conn, account: str, cutoff) -> dict:
+    """Entfernt die Fundstellen dieses Kontos, deren Mail aelter als `cutoff`
+    ist, aus dem Archiv. Eine Mail (sha) wird erst dann ganz aus `messages`
+    geloescht – und ihre Rohdatei zum Loeschen zurueckgegeben –, wenn danach
+    KEINE Fundstelle mehr auf sie zeigt (dedup-sicher, konten-uebergreifend).
+    Rueckgabe: {occurrences, messages, raw_paths}.
+    """
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM occurrences o
+            USING messages m
+            WHERE o.sha256 = m.sha256 AND o.account = %(a)s
+              AND coalesce(m.date_sent, o.internaldate, o.seen_at) < %(c)s
+            RETURNING o.sha256
+            """,
+            {"a": account, "c": cutoff},
+        )
+        touched = {r["sha256"] for r in cur.fetchall()}
+        occ_deleted = len(touched)
+        raw_paths: list[str] = []
+        if touched:
+            cur.execute(
+                """
+                DELETE FROM messages m
+                WHERE m.sha256 = ANY(%(shas)s)
+                  AND NOT EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = m.sha256)
+                RETURNING raw_path
+                """,
+                {"shas": list(touched)},
+            )
+            raw_paths = [r["raw_path"] for r in cur.fetchall()]
+    return {"occurrences": occ_deleted, "messages": len(raw_paths),
+            "raw_paths": raw_paths}
+
+
+def archived_uids(conn, account: str, folder: str, uids) -> set[str]:
+    """Von `uids` (Strings) diejenigen, die in diesem Konto/Ordner als IMAP-
+    Fundstelle archiviert und noch praesent sind – nur diese darf die Quell-
+    Retention auf dem Server loeschen (nie etwas Unarchiviertes)."""
+    uids = [str(u) for u in uids]
+    if not uids:
+        return set()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT uid FROM occurrences
+            WHERE account = %s AND folder = %s AND source = 'imap'
+              AND vanished_at IS NULL AND uid = ANY(%s)
+            """,
+            (account, folder, uids),
+        )
+        return {r["uid"] for r in cur.fetchall()}

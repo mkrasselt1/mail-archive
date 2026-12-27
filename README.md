@@ -272,10 +272,12 @@ dann offenen UI unter *Einstellungen → Benutzer & Zugriff* anlegen. Weitere
 Benutzer und ihre Kontenzuordnung verwaltet man anschließend dort
 (siehe *Zugriffsschutz & Benutzer*).
 
-## Wiederherstellen an der Quelle (einziger schreibender Zugriff)
+## Wiederherstellen an der Quelle (schreibender Zugriff)
 
-Normalerweise rührt das System die Quelle **nie** an. Die **einzige** Ausnahme
-ist der Knopf **„↩ Wiederherstellen"** auf der Seite *Änderungen*: Er lädt die
+Normalerweise rührt das System die Quelle **nie** an (Abruf immer read-only).
+Es gibt genau **zwei** schreibende Ausnahmen: das *Wiederherstellen* (hier) und
+die optionale *Quell-Retention* (siehe *Aufbewahrung*). Das Wiederherstellen ist
+der Knopf **„↩ Wiederherstellen"** auf der Seite *Änderungen*: Er lädt die
 Rohmail aus dem Store und hängt sie per IMAP `APPEND` wieder in ihren
 ursprünglichen Ordner ein – mit dem ursprünglichen Empfangsdatum, ohne Flags.
 
@@ -286,6 +288,35 @@ ursprünglichen Ordner ein – mit dem ursprünglichen Empfangsdatum, ohne Flags
   „wiederhergestellt" im **Verlauf der Nachricht** auf.
 - Der Ordner muss auf dem Server noch existieren; sonst meldet der `APPEND` einen
   Fehler (es werden keine Ordner angelegt).
+
+## Aufbewahrung (Retention)
+
+Pro Konto lassen sich zwei **Aufbewahrungsfristen** einstellen
+(*Einstellungen → Konten*). Format: eine Dauer wie `90d`, `4w`, `18m`, `2y`
+(`d`=Tage, `w`=Wochen, `m`=30 Tage, `y`=365 Tage). **Leer = unbegrenzt**, dann
+wird nichts gelöscht – das ist der Standard für jedes Konto.
+
+- **Aufbewahrung Quelle** – Mails, die **älter** als die Frist sind, werden auf
+  dem **Quell-IMAP-Server gelöscht** (`\Deleted` + `EXPUNGE`), damit das
+  Live-Postfach schlank bleibt. Gelöscht wird **nur**, was sicher im Archiv
+  liegt (passende Fundstelle vorhanden) – das Archiv behält die Mail.
+- **Aufbewahrung Archiv** – Mails, die älter als die Frist sind, werden aus dem
+  **Archiv** entfernt (Fundstellen des Kontos in der DB; die `.eml` im Store
+  erst dann, wenn **keine** Fundstelle mehr auf sie zeigt – dedup-sicher). Die
+  Quelle bleibt unberührt.
+
+Typisches Muster wie beim Vorgänger: `Quelle = 2y`, `Archiv = 10y` → das
+Postfach hält 2 Jahre vor, das Archiv 10.
+
+- **Automatisch:** die Retention läuft im **Fetcher nach jedem Abruf** eines
+  Kontos. Ohne gesetzte Frist passiert nichts.
+- **Zweiter schreibender Zugriff:** neben dem *Wiederherstellen* ist die
+  **Quell-Retention** der einzige Vorgang, der auf dem Mailserver löscht.
+  Deshalb greift sie nur bei archivierten Mails. Mit Bedacht einschalten – das
+  Löschen auf der Quelle ist endgültig.
+- **Gmail/Google-Hinweis:** dort hängt das Löschen per IMAP von den
+  IMAP-Einstellungen des Postfachs ab; je nach Konfiguration wird statt einer
+  echten Löschung nur das Label entfernt.
 
 ## Export (mbox / ZIP)
 
@@ -358,6 +389,7 @@ mail-archive/
       ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
       ├─ auth.py           # Benutzer/Rollen, Login, pbkdf2-Hash, Session-Cookie, Erst-Admin
       ├─ export.py         # Export mehrerer Mails als mbox / ZIP (gestreamt)
+      ├─ retention.py      # Aufbewahrung je Konto (Quelle + Archiv), im Fetcher
       ├─ storage.py        # content-addressed .eml-Store
       ├─ parsing.py        # Header/Text/Anhänge/Thread + Richtungserkennung
       ├─ db.py             # PostgreSQL-Zugriff (Nachrichten, Konten, Settings)

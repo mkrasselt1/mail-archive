@@ -11,7 +11,7 @@ import os
 import re
 import time
 
-from . import config, crypto, db, parsing
+from . import config, crypto, db, parsing, retention
 from .ingest import ingest_raw
 
 logging.basicConfig(
@@ -206,6 +206,8 @@ def _account_row_to_dict(row: dict) -> dict:
         "folders": folders,
         "exclude_folders": row.get("exclude_folders") or [],
         "aliases": row.get("aliases") or [],
+        "retention_source": row.get("retention_source"),
+        "retention_archive": row.get("retention_archive"),
     }
 
 
@@ -256,10 +258,13 @@ def main() -> None:
         if not rows:
             log.warning("Keine aktiven Konten konfiguriert (Web-UI: /settings).")
         for row in rows:
+            acc = _account_row_to_dict(row)
             try:
-                fetch_account(conn, _account_row_to_dict(row))
+                fetch_account(conn, acc)
             except Exception:  # noqa: BLE001
                 log.exception("Konto %s fehlgeschlagen", row.get("name"))
+            # Aufbewahrung nach dem Abruf (loescht nur, wenn pro Konto gesetzt).
+            retention.run_for_account(conn, acc)
         if run_once:
             break
         interval = int(db.get_setting(conn, "poll_interval",

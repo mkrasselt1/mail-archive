@@ -349,3 +349,7 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
     font-size: .88rem; color: var(--fg); }
 .useractions { margin: .35rem 0 .2rem; }
 .usersep { border: none; border-top: 1px solid var(--border); margin: .7rem 0 1rem; }
+
+/* --- Retention-Hinweis im Kontenformular --- */
+.hint.inline { flex-basis: 100%; margin: .1rem 0 0; font-size: .8rem; }
+.hint.inline code { background: var(--panel2); padding: 0 .25rem; border-radius: 4px; }

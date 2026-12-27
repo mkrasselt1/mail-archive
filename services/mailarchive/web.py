@@ -29,7 +29,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, config, crypto, db, export, parsing, storage
+from . import auth, config, crypto, db, export, parsing, retention, storage
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("mailarchive.web")
@@ -921,6 +921,8 @@ def settings_account(
     folders: str = Form("ALL"),
     exclude_folders: str = Form(""),
     aliases: str = Form(""),
+    retention_source: str = Form(""),
+    retention_archive: str = Form(""),
     enabled: str = Form(""),
 ):
     assert pool is not None
@@ -931,10 +933,18 @@ def settings_account(
         "folders": _parse_folders(folders),
         "exclude_folders": _parse_folders(exclude_folders) if exclude_folders.strip() else [],
         "aliases": _parse_aliases(aliases),
+        "retention_source": retention_source.strip() or None,
+        "retention_archive": retention_archive.strip() or None,
         "enabled": _as_bool(enabled),
     }
     if isinstance(data["exclude_folders"], str):  # "ALL" ergibt hier keinen Sinn
         data["exclude_folders"] = []
+    # Retention-Dauern pruefen (leer = aus; sonst z. B. 2y / 18m / 90d / 4w).
+    for key, label in (("retention_source", "Quelle"), ("retention_archive", "Archiv")):
+        if data[key] and retention.parse_duration(data[key]) is None:
+            return RedirectResponse(
+                f"/settings?msg=Ung%C3%BCltige+Aufbewahrung+({label})+-+z.+B.+2y,+18m,+90d",
+                status_code=303)
     with pool.connection() as conn:
         if id.strip():
             set_pw = bool(password)

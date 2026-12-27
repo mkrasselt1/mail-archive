@@ -156,6 +156,11 @@
             <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
                 <input name="aliases" value="{{ a.aliases_display }}" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
         </div>
+        <div class="accrow">
+            <label>Aufbewahrung Quelle<input name="retention_source" value="{{ a.retention_source or '' }}" placeholder="leer = unbegrenzt, z. B. 2y"></label>
+            <label>Aufbewahrung Archiv<input name="retention_archive" value="{{ a.retention_archive or '' }}" placeholder="leer = unbegrenzt, z. B. 10y"></label>
+            <span class="hint inline">Quelle: löscht alte Mails auf dem Server (nur wenn archiviert). Archiv: löscht alte Mails aus dem Archiv. Format: <code>d</code>/<code>w</code>/<code>m</code>/<code>y</code>.</span>
+        </div>
         <div class="accactions">
             <button type="submit">Speichern</button>
             <button type="button" class="ghost" onclick="testAcc({{ a.id }}, this)">Verbindung testen</button>
@@ -188,6 +193,11 @@
             <div class="accrow">
                 <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
                     <input name="aliases" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
+            </div>
+            <div class="accrow">
+                <label>Aufbewahrung Quelle<input name="retention_source" placeholder="leer = unbegrenzt, z. B. 2y"></label>
+                <label>Aufbewahrung Archiv<input name="retention_archive" placeholder="leer = unbegrenzt, z. B. 10y"></label>
+                <span class="hint inline">leer = nichts wird gelöscht.</span>
             </div>
             <div class="accactions"><button type="submit">Anlegen</button></div>
         </form>

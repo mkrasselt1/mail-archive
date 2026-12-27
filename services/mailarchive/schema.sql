@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS accounts (
 -- Eigene Adressen/Aliasse (Wildcards) pro Konto (Bestands-Migration).
 ALTER TABLE accounts ADD COLUMN IF NOT EXISTS aliases JSONB NOT NULL DEFAULT '[]'::jsonb;
 
+-- Aufbewahrung (Retention) pro Konto, als Dauer "2y"/"18m"/"90d" (leer = aus):
+--   retention_source  = so alt darf eine Mail auf dem QUELL-IMAP hoechstens sein,
+--                       danach wird sie dort geloescht (nur wenn im Archiv).
+--   retention_archive = so lange bleibt eine Mail im ARCHIV (DB + Store), danach
+--                       wird sie dort entfernt. Die Quelle bleibt unberuehrt.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS retention_source TEXT;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS retention_archive TEXT;
+
 -- Globale Einstellungen (poll_interval, Such-Standard ...).
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
