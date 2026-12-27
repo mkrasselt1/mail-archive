@@ -133,34 +133,71 @@
 
 <section class="card">
     <h2>Konten</h2>
+    {% if accounts %}
+    <div class="acctable">
+        <div class="acctable-head" aria-hidden="true">
+            <span>Name</span><span>IMAP-Host</span><span>Benutzer</span><span>Status</span><span class="col-chev"></span>
+        </div>
     {% for a in accounts %}
+        <details class="acc">
+        <summary class="acc-summary">
+            <span class="col-name">{{ a.name }}</span>
+            <span class="col-host">{{ a.host }}{% if a.port %}<span class="col-port">:{{ a.port }}</span>{% endif %}</span>
+            <span class="col-user">{{ a.username }}</span>
+            <span class="col-status">
+                {% if a.enabled %}<span class="pill on">aktiv</span>{% else %}<span class="pill off">aus</span>{% endif %}
+                {% if a.ssl %}<span class="minibadge">SSL</span>{% endif %}
+            </span>
+            <span class="col-chev" aria-hidden="true">▾</span>
+        </summary>
+        <div class="acc-body">
     <form action="/settings/account" method="post" class="accform">
         <input type="hidden" name="id" value="{{ a.id }}">
-        <div class="accrow">
-            <label>Name<input name="name" value="{{ a.name }}" required></label>
-            <label>IMAP-Host<input name="host" value="{{ a.host }}" required></label>
-            <label>Port<input type="number" name="port" value="{{ a.port }}"></label>
-            <label class="chk inline"><input type="checkbox" name="ssl" value="1" {{ 'checked' if a.ssl else '' }}> SSL</label>
-            <label class="chk inline"><input type="checkbox" name="enabled" value="1" {{ 'checked' if a.enabled else '' }}> aktiv</label>
+        <div class="acchead">
+            <label class="accname">
+                <span class="accname-label">Name</span>
+                <input name="name" value="{{ a.name }}" placeholder="z. B. Firma Gmail" required>
+            </label>
+            <label class="chk toggle"><input type="checkbox" name="enabled" value="1" {{ 'checked' if a.enabled else '' }}> aktiv</label>
         </div>
-        <div class="accrow">
-            <label>Benutzername<input name="username" value="{{ a.username }}" required></label>
-            <label>Eigene Adresse<input name="address" value="{{ a.address or '' }}" placeholder="für Richtungserkennung"></label>
-            <label>Passwort<input type="password" name="password" placeholder="•••• (leer = unverändert)"></label>
-        </div>
-        <div class="accrow">
-            <label>Ordner<input name="folders" value="{{ a.folders_display }}" placeholder="ALL oder INBOX, Gesendet"></label>
-            <label>Ausschließen<input name="exclude_folders" value="{{ a.exclude_display }}" placeholder="z. B. [Gmail]/Spam"></label>
-        </div>
-        <div class="accrow">
-            <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
-                <input name="aliases" value="{{ a.aliases_display }}" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
-        </div>
-        <div class="accrow">
-            <label>Aufbewahrung Quelle<input name="retention_source" value="{{ a.retention_source or '' }}" placeholder="leer = unbegrenzt, z. B. 2y"></label>
-            <label>Aufbewahrung Archiv<input name="retention_archive" value="{{ a.retention_archive or '' }}" placeholder="leer = unbegrenzt, z. B. 10y"></label>
-            <span class="hint inline">Quelle: löscht alte Mails auf dem Server (nur wenn archiviert). Archiv: löscht alte Mails aus dem Archiv. Format: <code>d</code>/<code>w</code>/<code>m</code>/<code>y</code>.</span>
-        </div>
+
+        <fieldset class="accgroup">
+            <legend>Verbindung</legend>
+            <div class="accrow">
+                <label>IMAP-Host<input name="host" value="{{ a.host }}" required></label>
+                <label class="narrow">Port<input type="number" name="port" value="{{ a.port }}"></label>
+                <label class="chk"><input type="checkbox" name="ssl" value="1" {{ 'checked' if a.ssl else '' }}> SSL</label>
+                <label>Benutzername<input name="username" value="{{ a.username }}" required></label>
+                <label>Passwort<input type="password" name="password" placeholder="•••• (leer = unverändert)"></label>
+            </div>
+        </fieldset>
+
+        <fieldset class="accgroup">
+            <legend>Zuordnung</legend>
+            <div class="accrow">
+                <label>Eigene Adresse<input name="address" value="{{ a.address or '' }}" placeholder="für Richtungserkennung"></label>
+                <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
+                    <input name="aliases" value="{{ a.aliases_display }}" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
+            </div>
+        </fieldset>
+
+        <fieldset class="accgroup">
+            <legend>Ordner</legend>
+            <div class="accrow">
+                <label>Einbeziehen<input name="folders" value="{{ a.folders_display }}" placeholder="ALL oder INBOX, Gesendet"></label>
+                <label>Ausschließen<input name="exclude_folders" value="{{ a.exclude_display }}" placeholder="z. B. [Gmail]/Spam"></label>
+            </div>
+        </fieldset>
+
+        <fieldset class="accgroup">
+            <legend>Aufbewahrung</legend>
+            <div class="accrow">
+                <label>Quelle<input name="retention_source" value="{{ a.retention_source or '' }}" placeholder="leer = unbegrenzt, z. B. 2y"></label>
+                <label>Archiv<input name="retention_archive" value="{{ a.retention_archive or '' }}" placeholder="leer = unbegrenzt, z. B. 10y"></label>
+            </div>
+            <p class="hint inline">Quelle: löscht alte Mails auf dem Server (nur wenn archiviert). Archiv: löscht alte Mails aus dem Archiv. Format: <code>d</code>/<code>w</code>/<code>m</code>/<code>y</code>.</p>
+        </fieldset>
+
         <div class="accactions">
             <button type="submit">Speichern</button>
             <button type="button" class="ghost" onclick="testAcc({{ a.id }}, this)">Verbindung testen</button>
@@ -169,36 +206,60 @@
                     formmethod="post" onclick="return confirm('Konto wirklich löschen?')">Löschen</button>
         </div>
     </form>
+        </div>
+        </details>
     {% endfor %}
+    </div>
+    {% endif %}
 
     <details class="newacc" {{ 'open' if not accounts else '' }}>
         <summary>+ Neues Konto</summary>
         <form action="/settings/account" method="post" class="accform">
-            <div class="accrow">
-                <label>Name<input name="name" required></label>
-                <label>IMAP-Host<input name="host" placeholder="imap.example.com" required></label>
-                <label>Port<input type="number" name="port" value="993"></label>
-                <label class="chk inline"><input type="checkbox" name="ssl" value="1" checked> SSL</label>
-                <label class="chk inline"><input type="checkbox" name="enabled" value="1" checked> aktiv</label>
+            <div class="acchead">
+                <label class="accname">
+                    <span class="accname-label">Name</span>
+                    <input name="name" placeholder="z. B. Firma Gmail" required>
+                </label>
+                <label class="chk toggle"><input type="checkbox" name="enabled" value="1" checked> aktiv</label>
             </div>
-            <div class="accrow">
-                <label>Benutzername<input name="username" required></label>
-                <label>Eigene Adresse<input name="address" placeholder="für Richtungserkennung"></label>
-                <label>Passwort<input type="password" name="password" required></label>
-            </div>
-            <div class="accrow">
-                <label>Ordner<input name="folders" value="ALL"></label>
-                <label>Ausschließen<input name="exclude_folders" placeholder="z. B. [Gmail]/Spam"></label>
-            </div>
-            <div class="accrow">
-                <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
-                    <input name="aliases" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
-            </div>
-            <div class="accrow">
-                <label>Aufbewahrung Quelle<input name="retention_source" placeholder="leer = unbegrenzt, z. B. 2y"></label>
-                <label>Aufbewahrung Archiv<input name="retention_archive" placeholder="leer = unbegrenzt, z. B. 10y"></label>
-                <span class="hint inline">leer = nichts wird gelöscht.</span>
-            </div>
+
+            <fieldset class="accgroup">
+                <legend>Verbindung</legend>
+                <div class="accrow">
+                    <label>IMAP-Host<input name="host" placeholder="imap.example.com" required></label>
+                    <label class="narrow">Port<input type="number" name="port" value="993"></label>
+                    <label class="chk"><input type="checkbox" name="ssl" value="1" checked> SSL</label>
+                    <label>Benutzername<input name="username" required></label>
+                    <label>Passwort<input type="password" name="password" required></label>
+                </div>
+            </fieldset>
+
+            <fieldset class="accgroup">
+                <legend>Zuordnung</legend>
+                <div class="accrow">
+                    <label>Eigene Adresse<input name="address" placeholder="für Richtungserkennung"></label>
+                    <label class="wide">Eigene Adressen / Aliasse (Wildcards, für Richtungserkennung)
+                        <input name="aliases" placeholder="z. B. *@meinefirma.de, info@firma.de, michael+*@gmail.com"></label>
+                </div>
+            </fieldset>
+
+            <fieldset class="accgroup">
+                <legend>Ordner</legend>
+                <div class="accrow">
+                    <label>Einbeziehen<input name="folders" value="ALL"></label>
+                    <label>Ausschließen<input name="exclude_folders" placeholder="z. B. [Gmail]/Spam"></label>
+                </div>
+            </fieldset>
+
+            <fieldset class="accgroup">
+                <legend>Aufbewahrung</legend>
+                <div class="accrow">
+                    <label>Quelle<input name="retention_source" placeholder="leer = unbegrenzt, z. B. 2y"></label>
+                    <label>Archiv<input name="retention_archive" placeholder="leer = unbegrenzt, z. B. 10y"></label>
+                </div>
+                <p class="hint inline">leer = nichts wird gelöscht.</p>
+            </fieldset>
+
             <div class="accactions"><button type="submit">Anlegen</button></div>
         </form>
     </details>
