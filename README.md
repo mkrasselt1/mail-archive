@@ -201,30 +201,47 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
 - **Export:** Such- und Postfach-Ansicht haben je einen **Export**-Knopf, der den
   **kompletten Treffersatz** (nicht nur die Seite) als **mbox** oder **ZIP**
   herunterlädt (siehe *Export*).
-- **Abmelden:** ist der Zugriffsschutz aktiv, steht oben rechts der angemeldete
-  Benutzer mit **„⎋"** zum Abmelden (siehe *Zugriffsschutz*).
+- **Konto/Abmelden:** ist der Zugriffsschutz aktiv, steht oben rechts der
+  angemeldete Benutzer (**„⎋ Name"** → eigenes Konto/Passwort) und daneben
+  **Abmelden** (siehe *Zugriffsschutz & Benutzer*).
 
 Mail-Inhalte werden im UI **HTML-escaped** ausgegeben (auch die hervorgehobenen
 Such-Treffer), damit HTML/Script aus einer Mail nie im Browser ausgeführt wird;
 HTML-Mails werden als extrahierter **Text** gezeigt. Das vollständige Original
 gibt es über „Rohmail (.eml)" bzw. den Export.
 
-## Zugriffsschutz (Web-UI)
+## Zugriffsschutz & Benutzer (Mandanten)
 
-Das Web-UI kann mit **Benutzername + Passwort** geschützt werden. Ist ein Zugang
-gesetzt, landet jeder Aufruf zunächst auf der **Anmeldeseite** (`/login`); nach
-erfolgreicher Anmeldung wird ein **signiertes Session-Cookie** gesetzt
-(HMAC-SHA256, Schlüssel aus `CONFIG_SECRET`, 14 Tage gültig, `HttpOnly` +
-`SameSite=Lax`). Weil der Schlüssel aus `CONFIG_SECRET` kommt, bleiben Logins
-über Neustarts und Deployments hinweg gültig.
+Das Web-UI kennt **Benutzer mit Rollen** und schützt sich mit
+**Benutzername + Passwort**. Ist mindestens ein Benutzer angelegt, landet jeder
+Aufruf zunächst auf der **Anmeldeseite** (`/login`); nach erfolgreicher Anmeldung
+wird ein **signiertes Session-Cookie** gesetzt (HMAC-SHA256, Schlüssel aus
+`CONFIG_SECRET`, 14 Tage gültig, `HttpOnly` + `SameSite=Lax`). Weil der Schlüssel
+aus `CONFIG_SECRET` kommt, bleiben Logins über Neustarts und Deployments hinweg
+gültig.
 
-- **Verwaltung:** *Einstellungen → Zugriffsschutz*. Dort Benutzernamen und
-  Passwort festlegen bzw. ändern (zum Ändern ist das aktuelle Passwort nötig)
-  oder den Schutz wieder deaktivieren. Das Passwort wird als **pbkdf2-SHA256-Hash**
-  in der `settings`-Tabelle abgelegt – im Klartext ist es nirgends gespeichert.
-- **Offen bei leerem Zugang:** solange kein Benutzer/Passwort gesetzt ist, ist das
-  UI **ohne Anmeldung** erreichbar (so sperrt ein frisches Deployment niemanden
-  aus). In den Einstellungen weist dann ein Hinweis darauf hin.
+- **Rollen:**
+  - **Admin** – sieht und durchsucht **alle** Konten, verwaltet Benutzer und
+    Konten in den Einstellungen und darf verschwundene Mails **wiederherstellen**.
+  - **Benutzer** – sieht nur die ihm **zugeordneten Konten** (nach Kontoname) in
+    Suche, Postfach, Zeitachse, Änderungen und Export; die Einstellungen sind
+    gesperrt, Wiederherstellen ist nicht möglich. Einzelne Mails, Threads,
+    Rohmails und Anhänge fremder Konten liefern **404**, auch per direkter URL.
+- **Benutzerverwaltung:** *Einstellungen → Benutzer & Zugriff* (nur Admins).
+  Dort Benutzer anlegen, Rolle und Kontenzuordnung ändern, Passwort zurücksetzen
+  oder löschen. Der **letzte Admin** kann nicht herabgestuft oder gelöscht werden
+  (Aussperrschutz). Passwörter werden als **pbkdf2-SHA256-Hash** in der
+  `users`-Tabelle abgelegt – im Klartext sind sie nirgends gespeichert.
+- **Eigenes Konto:** jeder angemeldete Benutzer erreicht über den eigenen Namen
+  oben rechts die Seite `/me` und kann dort sein **eigenes Passwort** ändern.
+- **Erster Admin:** am einfachsten über `ADMIN_USER` / `ADMIN_PASSWORD` in der
+  `.env` – diese werden **einmalig** beim Start angelegt, solange noch kein
+  Benutzer existiert. Alternativ den ersten Admin direkt in `/settings` anlegen.
+  Ein evtl. noch vorhandener alter Einzel-Login (aus früheren Versionen, in der
+  `settings`-Tabelle) wird beim ersten Start automatisch zum Admin migriert.
+- **Offen bei leerem Zugang:** solange **kein Benutzer** angelegt ist, ist das UI
+  **ohne Anmeldung** erreichbar (so sperrt ein frisches Deployment niemanden aus).
+  In den Einstellungen weist dann ein Hinweis darauf hin.
 - **Immer offen** bleiben nur `/healthz` (für den Container-Healthcheck) und
   `/static` (CSS).
 - **Erreichbarkeit:** der Web-Port ist in `docker-compose.yml` an `127.0.0.1`
@@ -329,10 +346,10 @@ mail-archive/
    ├─ Dockerfile
    ├─ requirements.txt
    └─ mailarchive/
-      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Fetch-Historie, Konten, Settings)
+      ├─ schema.sql        # DB-Schema (FTS, Dedup, Fundstellen, Fetch-Historie, Konten, Benutzer, Settings)
       ├─ config.py         # ENV + accounts.yml
       ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
-      ├─ auth.py           # Zugriffsschutz: Login, pbkdf2-Hash, Session-Cookie
+      ├─ auth.py           # Benutzer/Rollen, Login, pbkdf2-Hash, Session-Cookie, Erst-Admin
       ├─ export.py         # Export mehrerer Mails als mbox / ZIP (gestreamt)
       ├─ storage.py        # content-addressed .eml-Store
       ├─ parsing.py        # Header/Text/Anhänge/Thread + Richtungserkennung

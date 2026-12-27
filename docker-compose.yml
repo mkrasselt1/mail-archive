@@ -65,6 +65,9 @@ services:
       # Proxy) – sonst sendet der Browser das Login-Cookie nicht und man kommt
       # nicht hinein.
       COOKIE_SECURE: ${COOKIE_SECURE:-}
+      # Erster Admin (nur wirksam, solange noch kein Benutzer existiert).
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       # Store nur lesend -> UI kann das Archiv nicht veraendern.
