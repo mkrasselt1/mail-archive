@@ -11,6 +11,7 @@ import imaplib
 import logging
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from email import policy
 from pathlib import Path
@@ -89,6 +90,29 @@ _ADMIN_PREFIXES = ("/settings",)
 _COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "").strip().lower() in (
     "1", "true", "on", "yes", "ja")
 
+# Brute-Force-Schutz beim Login (pro Client-IP). Hinter einem Reverse-Proxy
+# liefert uvicorn --proxy-headers die echte Client-IP (FORWARDED_ALLOW_IPS).
+_login_guard = auth.LoginGuard()
+
+# Sicherheits-Header fuer alle Antworten (Clickjacking-, Sniffing-, XSS-Schutz).
+# CSP erlaubt eigene Ressourcen; 'unsafe-inline' nur, weil die Templates Inline-
+# Styles/Skripte nutzen - externe Skript-Quellen bleiben blockiert.
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; "
+        "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+        "object-src 'none'; base-uri 'self'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+}
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
 
 def _safe_next(nxt: str) -> str:
     """Nur lokale Pfade als Weiterleitungsziel zulassen (kein Open-Redirect)."""
@@ -131,6 +155,18 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Setzt Sicherheits-Header auf jede Antwort (auch Redirects/Fehler)."""
+    resp = await call_next(request)
+    for key, val in _SECURITY_HEADERS.items():
+        resp.headers.setdefault(key, val)
+    if _COOKIE_SECURE:  # nur sinnvoll, wenn das UI wirklich per HTTPS laeuft
+        resp.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resp
+
+
 # -- Zugriffs-Helfer (werden in den Ansichten benutzt) --------------------
 
 def _user(request: Request) -> dict | None:
@@ -154,31 +190,44 @@ def _limit_accounts(accounts: list[str], allowed: list[str] | None) -> list[str]
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_form(request: Request, next: str = Query("/"), error: str = Query("")):
+def login_form(request: Request, next: str = Query("/"), error: str = Query(""),
+               locked: str = Query("")):
     assert pool is not None
     with pool.connection() as conn:
         if not auth.protection_on(conn):
             return RedirectResponse("/", status_code=303)
     return templates.TemplateResponse("login.html", {
-        "request": request, "next": _safe_next(next), "error": bool(error), "nav": "",
+        "request": request, "next": _safe_next(next), "error": bool(error),
+        "locked": locked if locked.isdigit() else "", "nav": "",
     })
 
 
 @app.post("/login")
 def login_submit(
+    request: Request,
     username: str = Form(...),
     password: str = Form(...),
     next: str = Form("/"),
 ):
     assert pool is not None
+    ip = _client_ip(request)
+    wait = _login_guard.retry_after(ip)
+    if wait:  # IP wegen zu vieler Fehlversuche gesperrt
+        return RedirectResponse(
+            f"/login?locked={wait}&next={quote(_safe_next(next), safe='')}",
+            status_code=303)
+    password = password[:1024]  # DoS-Schutz: kein pbkdf2 auf Riesen-Eingaben
     with pool.connection() as conn:
         if not auth.protection_on(conn):
             return RedirectResponse("/", status_code=303)
         user = auth.check_login(conn, username, password)
         secret = auth.session_secret(conn) if user else None
     if not user:
+        _login_guard.record_fail(ip)
+        time.sleep(0.4)  # Passwort-Raten zusaetzlich ausbremsen
         return RedirectResponse(
             f"/login?error=1&next={quote(_safe_next(next), safe='')}", status_code=303)
+    _login_guard.record_success(ip)
     resp = RedirectResponse(_safe_next(next), status_code=303)
     resp.set_cookie(
         auth.COOKIE, auth.make_cookie(secret, user["username"]),
@@ -1184,8 +1233,16 @@ def attachment(request: Request, sha: str, idx: int):
     for a_idx, part, filename, ctype in parsing.iter_attachments(parsed):
         if a_idx == idx:
             payload = part.get_payload(decode=True) or b""
-            safe = (filename or f"anhang-{idx}").replace('"', "")
-            return Response(content=payload, media_type=ctype or "application/octet-stream",
+            # Dateinamen gegen Header-Injection saeubern (Anfuehrungszeichen/Zeilen).
+            safe = (filename or f"anhang-{idx}").replace('"', "").replace(
+                "\r", "").replace("\n", "")
+            # Inline-renderbare, skriptfaehige Typen nie mit Originaltyp ausliefern
+            # (zusaetzlich zu Content-Disposition: attachment + nosniff).
+            served = (ctype or "application/octet-stream").lower()
+            if (served.startswith("text/html") or "javascript" in served
+                    or "xml" in served):
+                served = "application/octet-stream"
+            return Response(content=payload, media_type=served,
                             headers={"Content-Disposition": f'attachment; filename="{safe}"',
                                      "X-Content-Type-Options": "nosniff"})
     raise HTTPException(status_code=404, detail="Anhang nicht gefunden")

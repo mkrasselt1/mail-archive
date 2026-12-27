@@ -11,6 +11,7 @@
     <form class="loginbox" action="/login" method="post">
         <div class="loginbrand">📬 Mail-Archiv</div>
         {% if error %}<div class="loginerror">Benutzername oder Passwort falsch.</div>{% endif %}
+        {% if locked %}<div class="loginerror">Zu viele Fehlversuche. Bitte in {{ locked }} Sekunden erneut versuchen.</div>{% endif %}
         <input type="hidden" name="next" value="{{ next }}">
         <label>Benutzername
             <input name="username" autocomplete="username" autofocus required>

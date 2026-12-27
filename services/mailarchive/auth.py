@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import time
 
 from . import db
@@ -163,3 +164,56 @@ def read_cookie(secret: bytes, token: str | None) -> str | None:
     if int(payload.get("exp", 0)) < int(time.time()):
         return None
     return payload.get("u") or None
+
+
+# --------------------------------------------------------------------------
+# Brute-Force-Schutz beim Login (In-Memory, pro Client-IP)
+# --------------------------------------------------------------------------
+
+class LoginGuard:
+    """Einfacher Schutz gegen Passwort-Raten: Nach `max_fails` Fehlversuchen
+    innerhalb von `window` Sekunden wird die IP fuer `lock` Sekunden gesperrt.
+    Ein erfolgreicher Login setzt den Zaehler zurueck. In-Memory (reicht fuer
+    den Ein-Prozess-Betrieb hier); ein Neustart leert den Zustand.
+    """
+
+    def __init__(self, max_fails: int = 8, window: int = 300, lock: int = 900):
+        self.max_fails = max_fails
+        self.window = window
+        self.lock = lock
+        self._fails: dict[str, list[float]] = {}
+        self._locked: dict[str, float] = {}
+        self._mx = threading.Lock()
+
+    def retry_after(self, ip: str) -> int:
+        """0 = Login erlaubt; >0 = IP noch so viele Sekunden gesperrt."""
+        now = time.time()
+        with self._mx:
+            until = self._locked.get(ip, 0.0)
+            if until > now:
+                return int(until - now) + 1
+            if until:
+                self._locked.pop(ip, None)
+            return 0
+
+    def record_fail(self, ip: str) -> None:
+        now = time.time()
+        with self._mx:
+            q = [t for t in self._fails.get(ip, []) if t > now - self.window]
+            q.append(now)
+            if len(q) >= self.max_fails:
+                self._locked[ip] = now + self.lock
+                self._fails.pop(ip, None)
+            else:
+                self._fails[ip] = q
+            if len(self._fails) > 4096:  # gelegentliches Aufraeumen
+                for k in list(self._fails):
+                    self._fails[k] = [t for t in self._fails[k]
+                                      if t > now - self.window]
+                    if not self._fails[k]:
+                        self._fails.pop(k, None)
+
+    def record_success(self, ip: str) -> None:
+        with self._mx:
+            self._fails.pop(ip, None)
+            self._locked.pop(ip, None)
