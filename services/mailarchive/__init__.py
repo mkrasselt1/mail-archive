@@ -6,4 +6,4 @@ Dienste (jeweils eigener Entry-Point, siehe docker-compose.yml):
   - mailarchive.web     : Web-UI mit Volltextsuche und Thread-/Verlaufsansicht
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.1"

@@ -36,6 +36,8 @@ a:hover { text-decoration: underline; }
 }
 main { max-width: 950px; margin: 0 auto; padding: 1rem; }
 .foot { text-align: center; color: var(--muted); padding: 2rem; font-size: .85rem; }
+.foot .ver { opacity: .8; }
+.loginver { text-align: center; color: var(--muted); font-size: .78rem; margin-top: 1rem; opacity: .8; }
 
 .stats { color: var(--muted); font-size: .85rem; margin-bottom: .6rem; }
 .filters a { margin: 0 .2rem; }

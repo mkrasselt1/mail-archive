@@ -37,6 +37,11 @@ ENV POSTGRES_USER=mailarchive \
     POSTGRES_PASSWORD=mailarchive \
     STORE_PATH=/data/store
 
+# Angezeigte App-Version (vom CI aus dem Git-Tag gestempelt, siehe Workflow).
+# Leer lassen -> die App faellt auf mailarchive.__version__ zurueck.
+ARG APP_VERSION=
+ENV APP_VERSION=${APP_VERSION}
+
 EXPOSE 8000
 
 # Postgres-Basis-ENTRYPOINT abschalten, damit sowohl das All-in-One-Skript als

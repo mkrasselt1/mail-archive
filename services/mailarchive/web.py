@@ -74,6 +74,15 @@ templates = Jinja2Templates(directory=str(_BASE / "templates"))
 templates.env.filters["dt"] = lambda v: v.strftime("%Y-%m-%d %H:%M") if v else ""
 templates.env.filters["d"] = lambda v: v.strftime("%Y-%m-%d") if v else ""
 
+# Angezeigte Version: beim Build gestempelt (APP_VERSION aus dem Git-Tag),
+# sonst Fallback auf die im Paket hinterlegte Version.
+from . import __version__ as _PKG_VERSION  # noqa: E402
+_raw_version = (os.environ.get("APP_VERSION") or _PKG_VERSION).strip()
+# Genau ein fuehrendes "v" vor einer Zahl (git-Tag liefert z.B. schon "v1.1.1",
+# __version__ dagegen "1.1.1"); Werte wie "dev" bleiben unveraendert.
+APP_VERSION = ("v" + _raw_version) if _raw_version[:1].isdigit() else _raw_version
+templates.env.globals["app_version"] = APP_VERSION
+
 
 # --------------------------------------------------------------------------
 # Zugriffsschutz (Login)
@@ -1340,6 +1349,6 @@ def healthz():
         with pool.connection() as conn, conn.cursor() as cur:
             cur.execute("SELECT 1")
             cur.fetchone()
-        return {"status": "ok"}
+        return {"status": "ok", "version": APP_VERSION}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail=str(exc))
