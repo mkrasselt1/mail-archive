@@ -132,14 +132,24 @@ Passwörter – lang & zufällig, danach nicht mehr ändern), `POSTGRES_PASSWORD
 (DB-Passwort), `ADMIN_USER` / `ADMIN_PASSWORD` (erster Login), optional
 `COOKIE_SECURE=1` hinter HTTPS-Reverse-Proxy und `LOG_LEVEL`.
 
+Abruf-Tempo (optional): `FETCH_BATCH` (Standard `100`) holt so viele Mails pro
+IMAP-Befehl statt einzeln – der größte Hebel bei hoher Latenz; `FETCH_CONCURRENCY`
+(Standard `3`) ruft so viele Konten gleichzeitig ab. Werte ggf. senken, wenn der
+Mailserver die Verbindungen begrenzt.
+
 ### Auf Synology (Container Manager)
 
-Am einfachsten als **Projekt** mit [`docker-compose.synology-aio.yml`](docker-compose.synology-aio.yml):
-Datei + ausgefüllte `.env` (aus [`.env.synology.example`](.env.synology.example))
-in einen Ordner legen (z. B. `/volume1/docker/mail-archive/`), den Shared Folder
-`store` anlegen, dann **Container Manager → Projekt → Erstellen** auf diesen
-Ordner zeigen und starten. Die Datenbank liegt in einem benannten Volume, das
-Archiv unter `/volume1/docker/mail-archive/store`.
+Am einfachsten als **Projekt** mit [`docker-compose.synology-aio.yml`](docker-compose.synology-aio.yml).
+Container Manager liest **keine `.env`-Datei** – die Werte (`CONFIG_SECRET`,
+`POSTGRES_PASSWORD`, `ADMIN_USER`, `ADMIN_PASSWORD`) stehen deshalb direkt im
+`environment`-Block der YAML; dort die mit `BITTE-…` markierten Platzhalter
+ersetzen. Vorher den Shared Folder `/volume1/docker/mail-archive/store` anlegen,
+dann **Container Manager → Projekt → Erstellen** mit dieser YAML. Die Datenbank
+liegt in einem benannten Volume, das Archiv unter dem Shared Folder.
+
+> Vorteil gegenüber einem von Hand per GUI angelegten Container: Updates sind nur
+> noch **Projekt → Beenden → Erstellen**; die ENV-Werte stehen in der YAML und
+> müssen nie neu eingetippt werden.
 
 > Wer lieber **getrennte** Container (App + eigener Postgres) betreibt, nimmt
 > stattdessen [`docker-compose.synology.yml`](docker-compose.synology.yml).

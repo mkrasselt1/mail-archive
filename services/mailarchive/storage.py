@@ -5,6 +5,7 @@ Identische Rohbytes ergeben denselben Pfad -> werden nur einmal gespeichert.
 """
 import hashlib
 import os
+import secrets
 
 from . import config
 
@@ -24,10 +25,16 @@ def store_raw(raw: bytes) -> tuple[str, str]:
     full = os.path.join(config.STORE_PATH, rel)
     if not os.path.exists(full):
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        tmp = full + ".tmp"
-        with open(tmp, "wb") as fh:
-            fh.write(raw)
-        os.replace(tmp, full)  # atomar
+        # Eindeutiger Temp-Name: so clobbern sich parallele Schreiber derselben
+        # Datei nicht gegenseitig (paralleler Abruf mehrerer Konten).
+        tmp = f"{full}.{secrets.token_hex(8)}.tmp"
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp, full)  # atomar
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     return sha, rel
 
 

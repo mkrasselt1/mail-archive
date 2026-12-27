@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import config, crypto, db, parsing, retention
 from .ingest import ingest_raw
@@ -19,6 +20,19 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("mailarchive.fetcher")
+
+
+def _int_env(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(os.environ.get(name, str(default)))))
+    except (TypeError, ValueError):
+        return default
+
+
+# Wie viele Mails pro IMAP-FETCH-Befehl geholt werden (1 Roundtrip statt 1 je
+# Mail) und wie viele Konten gleichzeitig abgerufen werden.
+FETCH_BATCH = _int_env("FETCH_BATCH", 100, 1, 1000)
+FETCH_CONCURRENCY = _int_env("FETCH_CONCURRENCY", 3, 1, 16)
 
 _LIST_RE = re.compile(
     rb'^\((?P<flags>[^)]*)\)\s+(?P<delim>"[^"]*"|NIL)\s+(?P<name>.*)$'
@@ -108,28 +122,40 @@ def fetch_folder(conn, imap, account_name: str, folder: str,
     new_uids = [u for u in all_uids if u > last_uid]
 
     count = 0
-    for uid in new_uids:
-        typ, md = imap.uid("FETCH", str(uid), "(RFC822 INTERNALDATE)")
-        if typ != "OK" or not md or md[0] is None or not isinstance(md[0], tuple):
-            log.warning("FETCH fehlgeschlagen %s/%s UID %s", account_name, folder, uid)
+    # Gebündelt holen: FETCH_BATCH UIDs in EINEM Befehl statt ein Roundtrip je
+    # Mail. Die UID wird aus jeder Antwort gelesen (Reihenfolge egal).
+    for start in range(0, len(new_uids), FETCH_BATCH):
+        chunk = new_uids[start:start + FETCH_BATCH]
+        uidset = ",".join(str(u) for u in chunk)
+        typ, md = imap.uid("FETCH", uidset, "(UID INTERNALDATE RFC822)")
+        if typ != "OK" or not md:
+            log.warning("FETCH-Batch fehlgeschlagen %s/%s (UID %s..%s)",
+                        account_name, folder, chunk[0], chunk[-1])
             continue
-        header_bytes, raw = md[0][0], md[0][1]
-        if not raw:
-            continue
-        internaldate = _internaldate(header_bytes)
-        try:
-            ingest_raw(
-                conn, raw, account_name, folder, "imap",
-                uid=str(uid), internaldate=internaldate,
-                own_addresses=own_addresses,
-            )
-        except Exception:  # noqa: BLE001
-            log.exception("Einspeichern fehlgeschlagen %s/%s UID %s",
-                          account_name, folder, uid)
-            continue
-        last_uid = uid
+        for item in md:
+            if not isinstance(item, tuple) or len(item) < 2 or not item[1]:
+                continue
+            header_bytes, raw = item[0], item[1]
+            m = re.search(rb"UID\s+(\d+)", header_bytes or b"")
+            if not m:
+                log.warning("FETCH ohne UID in Antwort %s/%s", account_name, folder)
+                continue
+            uid = int(m.group(1))
+            internaldate = _internaldate(header_bytes)
+            try:
+                ingest_raw(
+                    conn, raw, account_name, folder, "imap",
+                    uid=str(uid), internaldate=internaldate,
+                    own_addresses=own_addresses,
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("Einspeichern fehlgeschlagen %s/%s UID %s",
+                              account_name, folder, uid)
+                continue
+            count += 1
+        # Fortschritt nach jedem Batch sichern (Resume-Granularitaet = Batch).
+        last_uid = max(last_uid, chunk[-1])
         db.set_sync_state(conn, account_name, folder, uidvalidity, last_uid)
-        count += 1
     if not new_uids:
         db.set_sync_state(conn, account_name, folder, uidvalidity, last_uid)
 
@@ -246,25 +272,46 @@ def import_yaml_once(conn) -> None:
         db.set_setting(conn, "poll_interval", int(cfg["poll_interval"]))
 
 
+def _process_account(row: dict) -> None:
+    """Ein Konto abrufen + Retention. Eigene DB-Verbindung, damit mehrere Konten
+    gefahrlos parallel laufen koennen (psycopg-Verbindungen sind nicht
+    thread-sicher)."""
+    acc = _account_row_to_dict(row)
+    conn = db.connect()
+    try:
+        try:
+            fetch_account(conn, acc)
+        except Exception:  # noqa: BLE001
+            log.exception("Konto %s fehlgeschlagen", acc.get("name"))
+        # Aufbewahrung nach dem Abruf (loescht nur, wenn pro Konto gesetzt).
+        retention.run_for_account(conn, acc)
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main() -> None:
     conn = db.connect()
     db.init_schema(conn)
     import_yaml_once(conn)
     db.listen_fetch(conn)
-    log.info("Fetcher gestartet.")
+    log.info("Fetcher gestartet (Batch=%d, parallele Konten=%d).",
+             FETCH_BATCH, FETCH_CONCURRENCY)
     run_once = os.environ.get("RUN_ONCE", "").lower() in ("1", "true", "yes")
     while True:
         rows = db.list_accounts(conn, only_enabled=True)
         if not rows:
             log.warning("Keine aktiven Konten konfiguriert (Web-UI: /settings).")
-        for row in rows:
-            acc = _account_row_to_dict(row)
-            try:
-                fetch_account(conn, acc)
-            except Exception:  # noqa: BLE001
-                log.exception("Konto %s fehlgeschlagen", row.get("name"))
-            # Aufbewahrung nach dem Abruf (loescht nur, wenn pro Konto gesetzt).
-            retention.run_for_account(conn, acc)
+        elif FETCH_CONCURRENCY <= 1 or len(rows) == 1:
+            for row in rows:
+                _process_account(row)
+        else:
+            workers = min(FETCH_CONCURRENCY, len(rows))
+            with ThreadPoolExecutor(max_workers=workers,
+                                    thread_name_prefix="fetch") as ex:
+                list(ex.map(_process_account, rows))
         if run_once:
             break
         interval = int(db.get_setting(conn, "poll_interval",
