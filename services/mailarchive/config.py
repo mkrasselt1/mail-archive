@@ -1,4 +1,5 @@
 """Konfiguration: Umgebungsvariablen und accounts.yml laden."""
+import logging
 import os
 
 import yaml
@@ -20,6 +21,30 @@ MAX_ATTACH_CHARS = int(os.environ.get("MAX_ATTACH_CHARS", "1000000"))
 
 # Groesste Laenge des flachgeklopften Header-Texts (Received-Ketten etc.).
 MAX_HEADER_CHARS = int(os.environ.get("MAX_HEADER_CHARS", "100000"))
+
+
+def resolve_log_level(value=None) -> int:
+    """LOG_LEVEL robust aufloesen.
+
+    Gross/Kleinschreibung egal ("info" == "INFO"), reine Zahlen erlaubt
+    ("20"), und bei einem ungueltigen Wert gibt es INFO (mit einer Warnung)
+    statt eines Absturzes der Dienste.
+    """
+    raw = os.environ.get("LOG_LEVEL", "INFO") if value is None else value
+    raw = str(raw).strip()
+    if not raw:
+        return logging.INFO
+    if raw.isdigit():
+        return int(raw)
+    lvl = logging.getLevelName(raw.upper())
+    if isinstance(lvl, int):
+        return lvl
+    logging.getLogger("mailarchive").warning(
+        "Ungueltiger LOG_LEVEL %r - nutze INFO. "
+        "Gueltig: DEBUG, INFO, WARNING, ERROR, CRITICAL.",
+        raw,
+    )
+    return logging.INFO
 
 
 def load_config() -> dict:

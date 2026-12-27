@@ -31,7 +31,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import auth, config, crypto, db, export, parsing, retention, storage
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+logging.basicConfig(level=config.resolve_log_level())
 log = logging.getLogger("mailarchive.web")
 
 _BASE = Path(__file__).parent

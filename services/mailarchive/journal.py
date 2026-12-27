@@ -16,11 +16,11 @@ import time
 
 from aiosmtpd.controller import Controller
 
-from . import db
+from . import config, db
 from .ingest import ingest_raw
 
 logging.basicConfig(
-    level=os.environ.get("LOG_LEVEL", "INFO"),
+    level=config.resolve_log_level(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 log = logging.getLogger("mailarchive.journal")
