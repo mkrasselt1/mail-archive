@@ -1,22 +1,24 @@
 # Synology / einfachster Weg: EIN Container, alles drin (PostgreSQL + App).
 # Kein separater DB-Container, kein Build - nur das fertige Docker-Hub-Image.
 #
-# In Container Manager -> Projekt -> Erstellen diese Datei + .env (aus
-# .env.synology.example) in einem Ordner ablegen, vorher den Shared Folder
-# /volume1/docker/mail-archive/store anlegen, dann starten.
+# Container Manager liest keine .env-Datei -> die Werte stehen direkt unten unter
+# "environment". In Container Manager -> Projekt -> Erstellen diese YAML einfuegen
+# (oder die Datei waehlen), die vier mit BITTE-... markierten Werte ersetzen,
+# vorher den Shared Folder /volume1/docker/mail-archive/store anlegen, dann
+# starten.
 services:
   mail-archive:
     image: mkrasselt1/mail-archive:latest
     pull_policy: always                 # holt beim Start immer die neueste Version
     environment:
-      CONFIG_SECRET: ${CONFIG_SECRET:-}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailarchive}
-      ADMIN_USER: ${ADMIN_USER:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      COOKIE_SECURE: ${COOKIE_SECURE:-}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    env_file:
-      - .env
+      # >>> HIER eintragen (kein .env noetig) <<<
+      CONFIG_SECRET: "BITTE-LANGEN-ZUFALLSWERT"   # verschluesselt die IMAP-Passwoerter
+      POSTGRES_PASSWORD: "BITTE-DB-PASSWORT"
+      ADMIN_USER: "admin"
+      ADMIN_PASSWORD: "BITTE-ADMIN-PASSWORT"
+      # Optional:
+      COOKIE_SECURE: ""                 # "1" nur hinter HTTPS-Reverse-Proxy
+      LOG_LEVEL: "INFO"
     volumes:
       - pgdata:/var/lib/postgresql/data                      # DB als benanntes Volume
       - /volume1/docker/mail-archive/store:/data/store       # Archiv als Shared Folder
