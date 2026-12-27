@@ -196,8 +196,16 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
   Fundstelle über die Abrufe hinweg (archiviert / an der Quelle verschwunden /
   wieder aufgetaucht).
 - **Verlauf:** zeigt den ganzen Thread chronologisch; Varianten sind markiert.
+- **Export:** Such- und Postfach-Ansicht haben je einen **Export**-Knopf, der den
+  **kompletten Treffersatz** (nicht nur die Seite) als **mbox** oder **ZIP**
+  herunterlädt (siehe *Export*).
 - **Abmelden:** ist der Zugriffsschutz aktiv, steht oben rechts der angemeldete
   Benutzer mit **„⎋"** zum Abmelden (siehe *Zugriffsschutz*).
+
+Mail-Inhalte werden im UI **HTML-escaped** ausgegeben (auch die hervorgehobenen
+Such-Treffer), damit HTML/Script aus einer Mail nie im Browser ausgeführt wird;
+HTML-Mails werden als extrahierter **Text** gezeigt. Das vollständige Original
+gibt es über „Rohmail (.eml)" bzw. den Export.
 
 ## Zugriffsschutz (Web-UI)
 
@@ -244,6 +252,26 @@ ursprünglichen Ordner ein – mit dem ursprünglichen Empfangsdatum, ohne Flags
   „wiederhergestellt" im **Verlauf der Nachricht** auf.
 - Der Ordner muss auf dem Server noch existieren; sonst meldet der `APPEND` einen
   Fehler (es werden keine Ordner angelegt).
+
+## Export (mbox / ZIP)
+
+Über `/export` lässt sich ein ganzer Treffersatz herunterladen – mit denselben
+Filtern wie in der jeweiligen Ansicht:
+
+- **Aus der Suche:** alles, was auf Suchbegriff, Konto, Richtung und Datumsbereich
+  passt.
+- **Aus dem Postfach:** alle Mails eines Konto/Ordners (inkl. „Stand zum Datum").
+
+Zwei Formate:
+
+- **mbox** – eine einzige Datei (mboxrd-Quoting), direkt importierbar z. B. in
+  Thunderbird.
+- **ZIP** – je Mail eine `.eml` mit sprechendem Namen
+  (`JJJJ-MM-TT_Betreff_<sha8>.eml`).
+
+Beides wird **gestreamt** (keine Temp-Dateien, geringer Speicherbedarf) und ist
+rein lesend – der Store bleibt unberührt. Einzelne Mails gibt es wie bisher über
+„Rohmail (.eml)" auf der Nachrichtenseite.
 
 ## Datensicherung
 
@@ -295,13 +323,14 @@ mail-archive/
       ├─ config.py         # ENV + accounts.yml
       ├─ crypto.py         # Passwort-Verschlüsselung (CONFIG_SECRET)
       ├─ auth.py           # Zugriffsschutz: Login, pbkdf2-Hash, Session-Cookie
+      ├─ export.py         # Export mehrerer Mails als mbox / ZIP (gestreamt)
       ├─ storage.py        # content-addressed .eml-Store
       ├─ parsing.py        # Header/Text/Anhänge/Thread + Richtungserkennung
       ├─ db.py             # PostgreSQL-Zugriff (Nachrichten, Konten, Settings)
       ├─ ingest.py         # gemeinsamer Einspeicher-Pfad
       ├─ fetcher.py        # IMAP-Polling (read-only), Konten aus DB
       ├─ journal.py        # SMTP-Empfänger
-      ├─ web.py            # FastAPI-UI: Login, Suche, Postfach, Zeitachse, Änderungen, Einstellungen
+      ├─ web.py            # FastAPI-UI: Login, Suche, Postfach, Zeitachse, Änderungen, Export, Einstellungen
       ├─ templates/        # base, login, search, thread, message, mailbox, timeline, changes, settings
       └─ static/
 ```
