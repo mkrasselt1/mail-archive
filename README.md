@@ -178,10 +178,12 @@ Wenn du das Journal nicht brauchst, kannst du den Dienst weglassen:
   Nachrichtenliste. Entweder **komplett** oder mit **„Stand zum
   Datum"** (nur Nachrichten bis zu diesem Tag; angenähert über das Sendedatum,
   da keine historischen Ordnerbewegungen gespeichert werden).
-- **Zeitachse** (`/timeline`): alle Nachrichten im zeitlichen Verlauf, **zwei
-  Farben** für eingehend (grün) und ausgehend (orange); Raster Tag/Woche/Monat,
-  nach Konto filterbar. Ein Klick auf eine Spalte öffnet die Suche für diesen
-  Zeitraum.
+- **Zeitachse** (`/timeline`): alle Nachrichten im zeitlichen Verlauf, farbkodiert
+  nach eingehend (grün) und ausgehend (orange) sowie – mit **eigenen Farben** – nach
+  an der Quelle **verschobenen** (blau) und **gelöschten** (rot) Mails. Je Mail und
+  Konto zählt genau eine Kategorie (Vorrang gelöscht > verschoben > Richtung), damit
+  nichts doppelt zählt. Raster Tag/Woche/Monat, nach Konto filterbar. Ein Klick auf
+  eine Spalte öffnet die Suche für diesen Zeitraum.
 - **Änderungen** (`/changes`): zeigt Mails, die seit der Archivierung **an der
   Quelle gelöscht oder verschoben** wurden. **Verschoben** = dieselbe Mail
   (Inhalts-Hash) liegt im selben Konto noch in einem anderen Ordner (es wird
