@@ -63,7 +63,11 @@ Alle drei Python-Dienste laufen aus **einem** Image (`services/`), nur mit
 unterschiedlichem Startbefehl. Dieses Image gibt es auch fertig auf Docker Hub
 als [`mkrasselt1/mail-archive`](https://hub.docker.com/r/mkrasselt1/mail-archive):
 `docker compose up -d --build` baut es lokal, `docker compose pull` zieht die
-fertige Variante (z. B. auf einer NAS ohne Build).
+fertige Variante (z. B. auf einer NAS ohne Build). Es wird per **GitHub Actions**
+automatisch gebaut und gepusht (multi-arch `amd64`+`arm64`) – bei jedem Push auf
+`master` als `:latest` und bei einem Versions-Tag `vX.Y.Z` zusätzlich als
+`:X.Y.Z` (Workflow: `.github/workflows/docker-image.yml`; benötigt die Secrets
+`DOCKERHUB_USERNAME` und `DOCKERHUB_TOKEN` im Repo).
 
 ## Schnellstart
 
