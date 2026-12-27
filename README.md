@@ -99,6 +99,51 @@ Danach die Oberfläche öffnen und unter **Einstellungen** die Konten anlegen:
 Der erste Durchlauf lädt je nach Postfachgröße eine Weile. Folgende Durchläufe
 sind inkrementell (nur neue UIDs).
 
+## All-in-One (ein Container)
+
+Für einfaches Self-Hosting (z. B. **Synology**) gibt es das Image auch als
+**All-in-One**: PostgreSQL **und** die App (web + fetcher + journal) laufen in
+**einem** Container, per Supervisor gestartet. Kein separater DB-Container nötig,
+nichts zu bauen – das fertige Image `mkrasselt1/mail-archive:latest` von Docker
+Hub genügt.
+
+```powershell
+docker run -d --name mail-archive -p 8080:8000 `
+  -e CONFIG_SECRET=<langer-zufallswert> `
+  -e POSTGRES_PASSWORD=<db-passwort> `
+  -e ADMIN_USER=admin -e ADMIN_PASSWORD=<admin-passwort> `
+  -v mailarchive_db:/var/lib/postgresql/data `
+  -v mailarchive_store:/data/store `
+  mkrasselt1/mail-archive:latest
+```
+
+Danach: <http://localhost:8080> → mit `ADMIN_USER`/`ADMIN_PASSWORD` anmelden,
+Konten unter *Einstellungen* anlegen.
+
+**Volumes** (nur zwei):
+
+| Zweck | Container-Pfad |
+|-------|----------------|
+| Datenbank | `/var/lib/postgresql/data` |
+| Archiv (`.eml`) | `/data/store` |
+
+**Umgebungsvariablen:** `CONFIG_SECRET` (Pflicht, verschlüsselt die IMAP-
+Passwörter – lang & zufällig, danach nicht mehr ändern), `POSTGRES_PASSWORD`
+(DB-Passwort), `ADMIN_USER` / `ADMIN_PASSWORD` (erster Login), optional
+`COOKIE_SECURE=1` hinter HTTPS-Reverse-Proxy und `LOG_LEVEL`.
+
+### Auf Synology (Container Manager)
+
+Am einfachsten als **Projekt** mit [`docker-compose.synology-aio.yml`](docker-compose.synology-aio.yml):
+Datei + ausgefüllte `.env` (aus [`.env.synology.example`](.env.synology.example))
+in einen Ordner legen (z. B. `/volume1/docker/mail-archive/`), den Shared Folder
+`store` anlegen, dann **Container Manager → Projekt → Erstellen** auf diesen
+Ordner zeigen und starten. Die Datenbank liegt in einem benannten Volume, das
+Archiv unter `/volume1/docker/mail-archive/store`.
+
+> Wer lieber **getrennte** Container (App + eigener Postgres) betreibt, nimmt
+> stattdessen [`docker-compose.synology.yml`](docker-compose.synology.yml).
+
 ## Konten verwalten
 
 **Empfohlen: im Browser** unter <http://127.0.0.1:8080/settings>.

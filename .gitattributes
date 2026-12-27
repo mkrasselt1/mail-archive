@@ -1,0 +1,4 @@
+# Start-Skript und Supervisor-Konfig laufen im Linux-Container -> immer LF,
+# sonst bricht die Shebang (#!/usr/bin/env bash\r).
+services/docker/*.sh   text eol=lf
+services/docker/*.conf text eol=lf
