@@ -81,6 +81,11 @@ templates.env.filters["d"] = lambda v: v.strftime("%Y-%m-%d") if v else ""
 _PUBLIC_PATHS = {"/login", "/logout", "/healthz"}
 _PUBLIC_PREFIXES = ("/static/",)
 
+# Secure-Flag am Session-Cookie: hinter einem HTTPS-Reverse-Proxy COOKIE_SECURE=1
+# setzen, damit das Cookie nur verschluesselt uebertragen wird.
+_COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "").strip().lower() in (
+    "1", "true", "on", "yes", "ja")
+
 
 def _safe_next(nxt: str) -> str:
     """Nur lokale Pfade als Weiterleitungsziel zulassen (kein Open-Redirect)."""
@@ -145,6 +150,7 @@ def login_submit(
     resp.set_cookie(
         auth.COOKIE, auth.make_cookie(secret, username.strip()),
         max_age=auth.MAX_AGE, httponly=True, samesite="lax", path="/",
+        secure=_COOKIE_SECURE,
     )
     return resp
 
@@ -152,7 +158,7 @@ def login_submit(
 @app.get("/logout")
 def logout():
     resp = RedirectResponse("/login", status_code=303)
-    resp.delete_cookie(auth.COOKIE, path="/")
+    resp.delete_cookie(auth.COOKIE, path="/", samesite="lax", secure=_COOKIE_SECURE)
     return resp
 
 

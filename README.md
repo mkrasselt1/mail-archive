@@ -232,6 +232,14 @@ erfolgreicher Anmeldung wird ein **signiertes Session-Cookie** gesetzt
   lokal auf dem Docker-Host. Der Zugriffsschutz ist damit zusätzliche
   Absicherung (Defense-in-Depth); für Zugriff über HTTPS gehört das UI hinter
   einen TLS-Reverse-Proxy.
+- **Hinter einem Reverse-Proxy** (z. B. der eingebaute Proxy von Synology/UGOS,
+  der die HTTPS-Verschlüsselung übernimmt): der Proxy zeigt auf den Web-Port
+  (bei Proxy auf demselben Host bleibt `127.0.0.1:8080`). `uvicorn` läuft mit
+  `--proxy-headers`; die vertrauenswürdige(n) Proxy-IP(s) stellt man über
+  `FORWARDED_ALLOW_IPS` ein (Standard `127.0.0.1`). Zusätzlich **`COOKIE_SECURE=1`**
+  in der `.env` setzen, damit das Session-Cookie nur über HTTPS übertragen wird –
+  aber wirklich nur dann, wenn das UI auch per HTTPS erreichbar ist (sonst
+  scheitert der Login).
 
 Den **ersten** Zugang setzt man einmalig direkt im Container (danach in den
 Einstellungen änderbar):

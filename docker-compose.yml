@@ -53,11 +53,18 @@ services:
 
   web:
     build: ./services
-    command: uvicorn mailarchive.web:app --host 0.0.0.0 --port 8000
+    # --proxy-headers: hinter einem Reverse-Proxy (z. B. Synology/UGOS) werden
+    # X-Forwarded-* ausgewertet. FORWARDED_ALLOW_IPS = vertrauenswuerdige
+    # Proxy-IP(s); Standard 127.0.0.1 (Proxy auf demselben Host).
+    command: uvicorn mailarchive.web:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     environment:
       DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
       STORE_PATH: /data/store
       CONFIG_SECRET: ${CONFIG_SECRET:-}
+      # Nur auf 1 setzen, wenn das UI tatsaechlich ueber HTTPS laeuft (Reverse-
+      # Proxy) – sonst sendet der Browser das Login-Cookie nicht und man kommt
+      # nicht hinein.
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       # Store nur lesend -> UI kann das Archiv nicht veraendern.
