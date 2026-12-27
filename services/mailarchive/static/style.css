@@ -401,3 +401,54 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
 /* --- Retention-Hinweis im Kontenformular --- */
 .hint.inline { margin: .55rem 0 0; font-size: .8rem; }
 .hint.inline code { background: var(--panel2); padding: 0 .25rem; border-radius: 4px; }
+
+/* ---- Kontenliste: kompakter Tabellen-/Akkordeon-Stil (viele Konten untereinander) ---- */
+.acctable {
+    border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; margin-bottom: .6rem;
+}
+.acctable-head, .acc-summary {
+    display: grid;
+    grid-template-columns: minmax(110px, 1.3fr) minmax(150px, 1.7fr) minmax(150px, 1.7fr) minmax(110px, auto) 1.4rem;
+    gap: .9rem; align-items: center;
+}
+.acctable-head {
+    padding: .5rem .9rem; background: var(--panel2);
+    font-size: .7rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 700; border-bottom: 1px solid var(--border);
+}
+.acc { border-bottom: 1px solid var(--border); }
+.acc:last-of-type { border-bottom: 0; }
+.acc-summary {
+    padding: .6rem .9rem; cursor: pointer; list-style: none; background: var(--panel);
+}
+.acc-summary::-webkit-details-marker { display: none; }
+.acc-summary:hover { background: var(--panel2); }
+.acc[open] > .acc-summary { background: var(--panel2); border-bottom: 1px solid var(--border); }
+.col-name { font-weight: 600; color: var(--fg); }
+.col-name, .col-host, .col-user {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.col-host, .col-user { color: var(--muted); font-size: .9rem; }
+.col-port { opacity: .65; }
+.col-status { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+.col-status .pill { margin: 0; }
+.minibadge {
+    font-size: .68rem; padding: .08rem .45rem; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
+}
+.col-chev { color: var(--muted); text-align: center; transition: transform .15s ease; }
+.acc[open] > .acc-summary .col-chev { transform: rotate(180deg); }
+
+/* Ausgeklapptes Formular sitzt flach in der Zeile, nicht als eigene Karte */
+.acc-body { padding: .9rem 1rem 1.1rem; background: var(--bg); }
+.acc-body .accform {
+    border: 0; background: transparent; border-radius: 0; padding: 0; margin: 0;
+}
+
+@media (max-width: 640px) {
+    .acctable-head { display: none; }
+    .acc-summary { grid-template-columns: 1fr 1.4rem; gap: .15rem .9rem; }
+    .col-name, .col-host, .col-user, .col-status { grid-column: 1; }
+    .col-chev { grid-column: 2; grid-row: 1 / span 4; align-self: center; }
+}

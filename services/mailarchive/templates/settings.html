@@ -133,7 +133,24 @@
 
 <section class="card">
     <h2>Konten</h2>
+    {% if accounts %}
+    <div class="acctable">
+        <div class="acctable-head" aria-hidden="true">
+            <span>Name</span><span>IMAP-Host</span><span>Benutzer</span><span>Status</span><span class="col-chev"></span>
+        </div>
     {% for a in accounts %}
+        <details class="acc">
+        <summary class="acc-summary">
+            <span class="col-name">{{ a.name }}</span>
+            <span class="col-host">{{ a.host }}{% if a.port %}<span class="col-port">:{{ a.port }}</span>{% endif %}</span>
+            <span class="col-user">{{ a.username }}</span>
+            <span class="col-status">
+                {% if a.enabled %}<span class="pill on">aktiv</span>{% else %}<span class="pill off">aus</span>{% endif %}
+                {% if a.ssl %}<span class="minibadge">SSL</span>{% endif %}
+            </span>
+            <span class="col-chev" aria-hidden="true">▾</span>
+        </summary>
+        <div class="acc-body">
     <form action="/settings/account" method="post" class="accform">
         <input type="hidden" name="id" value="{{ a.id }}">
         <div class="acchead">
@@ -189,7 +206,11 @@
                     formmethod="post" onclick="return confirm('Konto wirklich löschen?')">Löschen</button>
         </div>
     </form>
+        </div>
+        </details>
     {% endfor %}
+    </div>
+    {% endif %}
 
     <details class="newacc" {{ 'open' if not accounts else '' }}>
         <summary>+ Neues Konto</summary>
