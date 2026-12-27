@@ -2,8 +2,10 @@
 {% block title %}Zeitachse{% endblock %}
 {% block content %}
 <h1 class="pagetitle">Zeitachse</h1>
-<p class="hint">Alle Nachrichten im zeitlichen Verlauf, nach Richtung farbkodiert.
-Eine Spalte anklicken öffnet die Suche für diesen Zeitraum.</p>
+<p class="hint">Alle Nachrichten im zeitlichen Verlauf, farbkodiert nach Richtung
+sowie – eigene Farben – nach an der Quelle <strong>verschobenen</strong> und
+<strong>gelöschten</strong> Mails. Eine Spalte anklicken öffnet die Suche für
+diesen Zeitraum.</p>
 
 <form class="timelinebar" action="/timeline" method="get">
     <label>Raster
@@ -26,6 +28,8 @@ Eine Spalte anklicken öffnet die Suche für diesen Zeitraum.</p>
 <div class="legend">
     <span class="lg"><span class="sw dir-in"></span> eingehend ({{ sum_in }})</span>
     <span class="lg"><span class="sw dir-out"></span> ausgehend ({{ sum_out }})</span>
+    <span class="lg"><span class="sw moved"></span> verschoben ({{ sum_moved }})</span>
+    <span class="lg"><span class="sw deleted"></span> gelöscht ({{ sum_deleted }})</span>
 </div>
 
 {% if not series %}
@@ -34,8 +38,10 @@ Eine Spalte anklicken öffnet die Suche für diesen Zeitraum.</p>
 <div class="chart">
     {% for s in series %}
     <a class="col" href="/?from={{ s.start|d }}&to={{ s.end|d }}&cross=1"
-       title="{{ s.start|d }}{% if gran != 'day' %} – {{ s.end|d }}{% endif %}&#10;eingehend: {{ s['in'] }}&#10;ausgehend: {{ s.out }}">
+       title="{{ s.start|d }}{% if gran != 'day' %} – {{ s.end|d }}{% endif %}&#10;eingehend: {{ s['in'] }}&#10;ausgehend: {{ s.out }}&#10;verschoben: {{ s.moved }}&#10;gelöscht: {{ s.deleted }}">
         <div class="bars">
+            <div class="seg deleted" style="height: {{ (s.deleted / max_total * 220)|round(2) }}px"></div>
+            <div class="seg moved"   style="height: {{ (s.moved / max_total * 220)|round(2) }}px"></div>
             <div class="seg dir-out" style="height: {{ (s.out / max_total * 220)|round(2) }}px"></div>
             <div class="seg dir-in"  style="height: {{ (s['in'] / max_total * 220)|round(2) }}px"></div>
         </div>

@@ -490,40 +490,55 @@ def timeline(
             params["to"] = date_to
             where.append("m.date_sent < (%(to)s::date + 1)")
         where_sql = " AND ".join(where)
+        # Status je (Konto, Mail): verschwunden (ohne Wiederherstellung) und/oder
+        # noch vorhanden. Daraus wird je Mail genau eine Kategorie bestimmt –
+        # Vorrang: gelöscht > verschoben > Richtung (ein/aus). So wird nichts
+        # doppelt gezählt und die Balkenhöhe bleibt die Zahl der Mails.
         with conn.cursor() as cur:
             cur.execute(
                 f"""
                 SELECT date_trunc(%(gran)s, m.date_sent)::date AS bucket,
-                       coalesce(o.direction, 'in') AS direction,
-                       count(DISTINCT o.account || '|' || o.sha256) AS c
+                       o.account, o.sha256,
+                       bool_or(o.vanished_at IS NULL) AS has_present,
+                       bool_or(o.vanished_at IS NOT NULL AND o.restored_at IS NULL)
+                           AS has_vanished,
+                       min(coalesce(o.direction, 'in')) AS direction
                 FROM occurrences o JOIN messages m ON m.sha256 = o.sha256
                 WHERE {where_sql}
-                GROUP BY 1, 2 ORDER BY 1
+                GROUP BY 1, 2, 3
                 """, params,
             )
             agg = cur.fetchall()
 
     buckets = {}
     for row in agg:
-        b = buckets.setdefault(row["bucket"], {"in": 0, "out": 0})
-        b[row["direction"]] = row["c"]
+        b = buckets.setdefault(
+            row["bucket"], {"in": 0, "out": 0, "moved": 0, "deleted": 0})
+        if row["has_vanished"] and not row["has_present"]:
+            b["deleted"] += 1
+        elif row["has_vanished"]:
+            b["moved"] += 1
+        else:
+            b["out" if row["direction"] == "out" else "in"] += 1
     series = []
     for start in sorted(buckets):
-        inc, out = buckets[start]["in"], buckets[start]["out"]
-        end = _bucket_end(start, gran)
+        b = buckets[start]
+        total = b["in"] + b["out"] + b["moved"] + b["deleted"]
         series.append({
-            "start": start, "end": end, "in": inc, "out": out,
-            "total": inc + out,
+            "start": start, "end": _bucket_end(start, gran),
+            "in": b["in"], "out": b["out"], "moved": b["moved"],
+            "deleted": b["deleted"], "total": total,
         })
     max_total = max((s["total"] for s in series), default=0)
-    sum_in = sum(s["in"] for s in series)
-    sum_out = sum(s["out"] for s in series)
+    sums = {k: sum(s[k] for s in series) for k in ("in", "out", "moved", "deleted")}
 
     return templates.TemplateResponse("timeline.html", {
         "request": request, "series": series, "max_total": max_total or 1,
         "gran": gran, "account": account, "accounts": accounts,
         "date_from": date_from, "date_to": date_to,
-        "sum_in": sum_in, "sum_out": sum_out, "nav": "timeline",
+        "sum_in": sums["in"], "sum_out": sums["out"],
+        "sum_moved": sums["moved"], "sum_deleted": sums["deleted"],
+        "nav": "timeline",
     })
 
 

@@ -173,6 +173,7 @@ main { max-width: 950px; margin: 0 auto; padding: 1rem; }
 .legend { display: flex; gap: 1.2rem; color: var(--muted); font-size: .85rem; margin-bottom: .6rem; }
 .legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; margin-right: .3rem; }
 .sw.dir-in { background: var(--in); } .sw.dir-out { background: var(--out); }
+.sw.moved { background: #6ea8fe; } .sw.deleted { background: #c55; }
 .chart {
     display: flex; align-items: flex-end; gap: 3px; overflow-x: auto;
     background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
@@ -182,10 +183,12 @@ main { max-width: 950px; margin: 0 auto; padding: 1rem; }
     align-items: center; text-decoration: none; }
 .chart .col:hover .bars { outline: 1px solid var(--accent); }
 .bars { display: flex; flex-direction: column; justify-content: flex-end;
-    height: 220px; width: 22px; }
+    height: 220px; width: 22px; border-radius: 3px 3px 0 0; overflow: hidden; }
 .seg { width: 100%; }
 .seg.dir-in { background: var(--in); }
-.seg.dir-out { background: var(--out); border-radius: 3px 3px 0 0; }
+.seg.dir-out { background: var(--out); }
+.seg.moved { background: #6ea8fe; }
+.seg.deleted { background: #c55; }
 .collabel { font-size: .68rem; color: var(--muted); margin-top: .4rem;
     writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
 
