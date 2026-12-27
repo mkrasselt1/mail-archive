@@ -15,7 +15,11 @@ services:
     restart: unless-stopped
 
   fetcher:
-    build: ./services
+    # Alle App-Dienste teilen sich EIN Image (nur der Startbefehl unterscheidet
+    # sich). Lokal wird es aus ./services gebaut und als mkrasselt1/mail-archive
+    # getaggt; auf Docker Hub liegt genau dieses eine Image.
+    image: &app_image mkrasselt1/mail-archive:latest
+    build: &app_build ./services
     command: python -m mailarchive.fetcher
     environment:
       DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
@@ -34,7 +38,8 @@ services:
     restart: unless-stopped
 
   journal:
-    build: ./services
+    image: *app_image
+    build: *app_build
     command: python -m mailarchive.journal
     environment:
       DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
@@ -52,7 +57,8 @@ services:
     restart: unless-stopped
 
   web:
-    build: ./services
+    image: *app_image
+    build: *app_build
     # --proxy-headers: hinter einem Reverse-Proxy (z. B. Synology/UGOS) werden
     # X-Forwarded-* ausgewertet. FORWARDED_ALLOW_IPS = vertrauenswuerdige
     # Proxy-IP(s); Standard 127.0.0.1 (Proxy auf demselben Host).
