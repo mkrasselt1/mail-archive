@@ -1,0 +1,89 @@
+# Synology / Container Manager: nutzt NUR das fertige Image von Docker Hub
+# (kein Build). In Container Manager -> Projekt -> Neu diese Datei hochladen
+# und daneben eine .env (siehe .env.synology.example) ablegen.
+#
+# Vor dem ersten Start die Shared-Folder anlegen, z. B.:
+#   /volume1/docker/mail-archive/store
+#   /volume1/docker/mail-archive/config   (darf leer sein)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mailarchive
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailarchive}
+      POSTGRES_DB: mailarchive
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # benanntes Volume -> keine Rechteprobleme
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailarchive"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  fetcher:
+    image: mkrasselt1/mail-archive:latest
+    pull_policy: always                   # holt beim Start immer die neueste Version
+    command: python -m mailarchive.fetcher
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      CONFIG_PATH: /config/accounts.yml
+      CONFIG_SECRET: ${CONFIG_SECRET:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    env_file:
+      - .env
+    volumes:
+      - /volume1/docker/mail-archive/config:/config:ro
+      - /volume1/docker/mail-archive/store:/data/store
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  journal:
+    image: mkrasselt1/mail-archive:latest
+    pull_policy: always
+    command: python -m mailarchive.journal
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      JOURNAL_PORT: "8025"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - /volume1/docker/mail-archive/store:/data/store
+    # Optional: nur nötig, wenn du Mails per SMTP-Journal einspeist.
+    # Nur lokal auf der NAS erreichbar – nicht ins Internet stellen (kein Auth).
+    ports:
+      - "127.0.0.1:8025:8025"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: mkrasselt1/mail-archive:latest
+    pull_policy: always
+    command: uvicorn mailarchive.web:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    environment:
+      DATABASE_URL: postgresql://mailarchive:${POSTGRES_PASSWORD:-mailarchive}@db:5432/mailarchive
+      STORE_PATH: /data/store
+      CONFIG_SECRET: ${CONFIG_SECRET:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - /volume1/docker/mail-archive/store:/data/store:ro   # UI liest nur -> kann das Archiv nicht ändern
+    # UI im LAN erreichbar unter http://<nas-ip>:8080
+    # Hinter Synology-Reverse-Proxy (HTTPS) stattdessen: "127.0.0.1:8080:8000"
+    # und COOKIE_SECURE=1 in der .env setzen.
+    ports:
+      - "8080:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:     # Datenbank als benanntes Volume (Archiv-.eml liegen im Shared Folder oben)
