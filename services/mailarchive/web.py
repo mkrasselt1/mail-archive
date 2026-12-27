@@ -6,6 +6,7 @@ Konten/Einstellungen liegen in der DB und werden hier gepflegt.
 import calendar
 import datetime
 import email
+import html
 import imaplib
 import logging
 import os
@@ -16,20 +17,36 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, config, crypto, db, parsing, storage
+from . import auth, config, crypto, db, export, parsing, storage
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 log = logging.getLogger("mailarchive.web")
 
 _BASE = Path(__file__).parent
 PAGE_SIZE = 25
+
+# Treffer-Hervorhebung: ts_headline markiert mit Steuerzeichen (STX/ETX), die in
+# echten Mailtexten nicht vorkommen. Der Snippet-Text wird danach komplett
+# HTML-escaped und erst dann werden die Marker durch <mark> ersetzt – so ist
+# jede HTML/Script-Injektion aus dem Mailinhalt unwirksam (kein Stored-XSS).
+_HL_OPTS = "MaxFragments=2, MinWords=5, MaxWords=20, StartSel=\x02, StopSel=\x03"
+
+
+def _safe_snippet(text: str | None) -> str:
+    return (html.escape(text or "")
+            .replace("\x02", "<mark>").replace("\x03", "</mark>"))
 
 pool: ConnectionPool | None = None
 
@@ -206,6 +223,7 @@ def home(
         where, params = [], {"limit": PAGE_SIZE, "offset": offset}
         if q.strip():
             params["q"] = q
+            params["hl"] = _HL_OPTS
             where.append("m.fts @@ websearch_to_tsquery('german', %(q)s)")
         if date_from:
             params["from"] = date_from
@@ -233,8 +251,7 @@ def home(
                        m.to_addrs, m.date_sent, m.has_attachments,
                        ts_rank(m.fts, websearch_to_tsquery('german', %(q)s)) AS rank,
                        ts_headline('german', coalesce(m.body_text, ''),
-                           websearch_to_tsquery('german', %(q)s),
-                           'MaxFragments=2, MinWords=5, MaxWords=20, StartSel=<mark>, StopSel=</mark>'
+                           websearch_to_tsquery('german', %(q)s), %(hl)s
                        ) AS snippet
                 FROM messages m{where_sql}
                 ORDER BY rank DESC, m.date_sent DESC NULLS LAST
@@ -262,6 +279,7 @@ def home(
         occmap = _occurrences(conn, [r["sha256"] for r in rows])
     for r in rows:
         r["occurrences"] = occmap.get(r["sha256"], [])
+        r["snippet"] = _safe_snippet(r.get("snippet"))
 
     return templates.TemplateResponse("search.html", {
         "request": request, "q": q, "account": account, "accounts": accounts,
@@ -975,7 +993,8 @@ def raw(sha: str):
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Rohdatei fehlt")
     return Response(content=data, media_type="message/rfc822",
-                    headers={"Content-Disposition": f'attachment; filename="{sha}.eml"'})
+                    headers={"Content-Disposition": f'attachment; filename="{sha}.eml"',
+                             "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/attachment/{sha}/{idx}")
@@ -996,8 +1015,84 @@ def attachment(sha: str, idx: int):
             payload = part.get_payload(decode=True) or b""
             safe = (filename or f"anhang-{idx}").replace('"', "")
             return Response(content=payload, media_type=ctype or "application/octet-stream",
-                            headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+                            headers={"Content-Disposition": f'attachment; filename="{safe}"',
+                                     "X-Content-Type-Options": "nosniff"})
     raise HTTPException(status_code=404, detail="Anhang nicht gefunden")
+
+
+@app.get("/export")
+def export_messages(
+    q: str = Query(""),
+    account: str = Query(""),
+    direction: str = Query(""),
+    folder: str = Query(""),
+    date_from: str = Query("", alias="from"),
+    date_to: str = Query("", alias="to"),
+    asof: str = Query(""),
+    fmt: str = Query("mbox"),
+):
+    """Exportiert alle zu den Filtern passenden Mails als mbox oder ZIP.
+
+    Dieselben Filter wie in Suche (q/Konto/Richtung/Datum) bzw. Postfach
+    (Konto/Ordner/Stand) – exportiert wird der komplette Treffersatz, nicht nur
+    die aktuelle Seite. Nur lesend; der Store bleibt unberührt.
+    """
+    assert pool is not None
+    fmt = "zip" if fmt == "zip" else "mbox"
+    where, params = [], {}
+    if q.strip():
+        params["q"] = q
+        where.append("m.fts @@ websearch_to_tsquery('german', %(q)s)")
+    if date_from:
+        params["from"] = date_from
+        where.append("m.date_sent >= %(from)s::date")
+    if date_to:
+        params["to"] = date_to
+        where.append("m.date_sent < (%(to)s::date + 1)")
+    if asof:
+        params["asof"] = asof
+        where.append("m.date_sent < (%(asof)s::date + 1)")
+    occ = []
+    if account:
+        params["account"] = account
+        occ.append("o.account = %(account)s")
+    if direction in ("in", "out"):
+        params["direction"] = direction
+        occ.append("coalesce(o.direction, 'in') = %(direction)s")
+    if folder:
+        params["folder"] = folder
+        occ.append("o.folder = %(folder)s")
+    if occ:
+        where.append(
+            "EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = m.sha256 AND "
+            + " AND ".join(occ) + ")"
+        )
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    sql = (
+        "SELECT m.sha256, m.raw_path, m.subject, m.from_addr, m.date_sent "
+        f"FROM messages m{where_sql} ORDER BY m.date_sent ASC NULLS FIRST"
+    )
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+
+    name = "mail-archiv-export"
+    if account:
+        name += "-" + export.slug(account, 30)
+    if folder:
+        name += "-" + export.slug(folder, 30)
+    name += "-" + datetime.datetime.now().strftime("%Y%m%d-%H%M")
+
+    if fmt == "zip":
+        gen, media, ext = export.zip_stream(rows), "application/zip", "zip"
+    else:
+        gen, media, ext = export.mbox_stream(rows), "application/mbox", "mbox"
+    log.info("Export: %d Mail(s) als %s (Konto=%r Ordner=%r)",
+             len(rows), ext, account or "-", folder or "-")
+    return StreamingResponse(
+        gen, media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{name}.{ext}"'},
+    )
 
 
 @app.get("/healthz")

@@ -316,3 +316,15 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
     background: #3a1720; border: 1px solid #7a2e3c; color: #f6b9c4;
     padding: .55rem .8rem; border-radius: 8px; font-size: .88rem;
 }
+
+/* --- Export (mbox / ZIP) --- */
+.resultbar { display: flex; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; gap: .5rem; }
+.exportbar { font-size: .82rem; color: var(--muted); white-space: nowrap; }
+.exportbar a {
+    display: inline-block; margin-left: .35rem; padding: .22rem .6rem;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--panel2);
+    color: var(--fg); font-weight: 600;
+}
+.exportbar a:hover { background: var(--panel); border-color: var(--accent);
+    color: var(--accent); text-decoration: none; }

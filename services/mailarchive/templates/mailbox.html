@@ -46,6 +46,13 @@ oder mit „Stand zum Datum“ (nur Nachrichten bis zu diesem Tag).</p>
             <p class="empty">Links einen Ordner wählen.</p>
         {% else %}
             <h3>{{ folder }} · {{ total }} Nachricht(en){% if asof %} (Stand {{ asof }}){% endif %}</h3>
+            {% if total %}
+            {% set qs_export = "account=" ~ (account|urlencode) ~ "&folder=" ~ (folder|urlencode) ~ "&asof=" ~ asof %}
+            <p class="exportbar">Export ({{ total }}):
+                <a href="/export?{{ qs_export }}&fmt=mbox">⬇ mbox</a>
+                <a href="/export?{{ qs_export }}&fmt=zip">⬇ ZIP</a>
+            </p>
+            {% endif %}
             <ul class="results compact">
                 {% for r in rows %}
                 <li class="result">

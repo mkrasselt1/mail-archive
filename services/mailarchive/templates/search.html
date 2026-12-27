@@ -30,11 +30,20 @@
     {{ stat_messages }} eindeutige Nachrichten · {{ stat_occ }} Fundstellen
 </div>
 
-{% if q %}
-    <p class="resultinfo">{{ total }} Treffer für „{{ q }}“</p>
-{% else %}
-    <p class="resultinfo">{{ total }} Nachrichten{% if account and not cross_on %} in {{ account }}{% endif %}</p>
-{% endif %}
+{% set qs_export = "q=" ~ (q|urlencode) ~ "&account=" ~ (account|urlencode) ~ "&direction=" ~ direction ~ "&from=" ~ date_from ~ "&to=" ~ date_to %}
+<div class="resultbar">
+    {% if q %}
+        <p class="resultinfo">{{ total }} Treffer für „{{ q }}“</p>
+    {% else %}
+        <p class="resultinfo">{{ total }} Nachrichten{% if account and not cross_on %} in {{ account }}{% endif %}</p>
+    {% endif %}
+    {% if total %}
+    <span class="exportbar">Export ({{ total }}):
+        <a href="/export?{{ qs_export }}&fmt=mbox">⬇ mbox</a>
+        <a href="/export?{{ qs_export }}&fmt=zip">⬇ ZIP</a>
+    </span>
+    {% endif %}
+</div>
 
 {% if not rows %}<p class="empty">Keine Nachrichten gefunden.</p>{% endif %}
 
