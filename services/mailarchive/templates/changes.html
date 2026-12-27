@@ -50,6 +50,7 @@ zeigt nur, was sich an der Quelle verändert hat.
                 <span class="badge del">gelöscht aus {{ r.account }}/{{ r.folder }}</span>
             {% endif %}
             <span class="muted">weg seit {{ r.vanished_at|dt }} · archiviert {{ r.seen_at|d }}</span>
+            {% if can_restore %}
             <form class="restoreform" action="/changes/restore" method="post"
                   onsubmit="return confirm('Diese Mail per IMAP in den Ordner {{ r.account }}/{{ r.folder }} zurücklegen?\n\nDas schreibt auf den Mailserver – der einzige schreibende Zugriff auf die Quelle. Das Archiv bleibt unverändert.');">
                 <input type="hidden" name="sha" value="{{ r.sha256 }}">
@@ -60,6 +61,7 @@ zeigt nur, was sich an der Quelle verändert hat.
                 <input type="hidden" name="back_kind" value="{{ kind }}">
                 <button type="submit" class="restorebtn">↩ Wiederherstellen</button>
             </form>
+            {% endif %}
         </div>
     </li>
     {% endfor %}

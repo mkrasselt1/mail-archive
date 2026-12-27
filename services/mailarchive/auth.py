@@ -1,16 +1,16 @@
-"""Zugriffsschutz fuer das Web-UI: Login mit Benutzername + Passwort.
+"""Zugriffsschutz & Mandanten fuer das Web-UI: Login mit Benutzername + Passwort.
 
-Zugangsdaten liegen in der settings-Tabelle (wie die uebrigen Einstellungen):
-  auth_username       - Benutzername (Klartext)
-  auth_password_hash  - pbkdf2_sha256$<iterationen>$<salt_hex>$<hash_hex>
-  session_secret      - zufaelliges Geheimnis zum Signieren der Cookies,
-                        nur als Rueckfallebene falls CONFIG_SECRET fehlt
+Benutzer liegen in der users-Tabelle (Rolle admin/user), ihre Kontenzuordnung in
+user_accounts. Passwort-Hashes im Format
+  pbkdf2_sha256$<iterationen>$<salt_hex>$<hash_hex>.
+Das Session-Cookie wird mit HMAC-SHA256 signiert; der Schluessel kommt aus
+CONFIG_SECRET (Rueckfallebene: settings.session_secret), damit Logins ueber
+Neustarts/Deploys hinweg gueltig bleiben.
 
-Ist kein Benutzername oder kein Hash gesetzt, ist der Zugriffsschutz AUS
-(offenes UI). So sperrt ein frisches Deployment niemanden aus, bis Zugangsdaten
-gesetzt werden. Das Session-Cookie wird mit HMAC-SHA256 signiert; der Schluessel
-wird aus CONFIG_SECRET abgeleitet, damit Logins ueber Neustarts/Deploys hinweg
-gueltig bleiben.
+Gibt es noch keinen Benutzer, ist der Zugriffsschutz AUS (offenes UI) – so sperrt
+ein frisches Deployment niemanden aus. bootstrap() legt beim Start den ersten
+Admin an: bevorzugt aus ADMIN_USER/ADMIN_PASSWORD (ENV), sonst wird ein evtl.
+vorhandener alter Einzel-Login (settings) uebernommen.
 """
 import base64
 import hashlib
@@ -53,43 +53,68 @@ def verify_password(password: str, stored: str | None) -> bool:
 
 
 # --------------------------------------------------------------------------
-# Zugangsdaten in der DB
+# Benutzer / Anmeldung (Mandantenfaehigkeit)
 # --------------------------------------------------------------------------
 
-def credentials_set(conn) -> bool:
-    return bool(
-        db.get_setting(conn, "auth_username")
-        and db.get_setting(conn, "auth_password_hash")
-    )
+_dummy = None
 
 
-def get_username(conn) -> str | None:
-    name = db.get_setting(conn, "auth_username")
-    return name or None
+def _dummy_hash() -> str:
+    """Fester Hash, gegen den bei unbekanntem Benutzer geprueft wird, damit die
+    Antwortzeit nicht verraet, ob der Benutzername existiert."""
+    global _dummy
+    if _dummy is None:
+        _dummy = hash_password("x")
+    return _dummy
 
 
-def set_credentials(conn, username: str, password: str) -> None:
-    db.set_setting(conn, "auth_username", username.strip())
-    db.set_setting(conn, "auth_password_hash", hash_password(password))
+def protection_on(conn) -> bool:
+    """Zugriffsschutz aktiv, sobald mindestens ein Benutzer existiert."""
+    return db.count_users(conn) > 0
 
 
-def set_username(conn, username: str) -> None:
-    db.set_setting(conn, "auth_username", username.strip())
+def check_login(conn, username: str, password: str) -> dict | None:
+    """Prueft Benutzer + Passwort und liefert den Benutzer-Datensatz oder None.
+    Das Passwort wird auch bei unbekanntem Benutzer verifiziert (gegen einen
+    Dummy-Hash), damit die Laufzeit den Benutzernamen nicht verraet."""
+    user = db.get_user(conn, (username or "").strip())
+    stored = user["password_hash"] if user else _dummy_hash()
+    ok = verify_password(password or "", stored)
+    return user if (user and ok) else None
 
 
-def clear_credentials(conn) -> None:
-    db.set_setting(conn, "auth_username", "")
-    db.set_setting(conn, "auth_password_hash", "")
+def allowed_accounts(conn, user: dict | None) -> list[str] | None:
+    """Erlaubte Kontonamen fuer einen Benutzer. None = alle (Admin oder – wenn
+    kein Benutzer angemeldet, weil Schutz aus – uneingeschraenkt)."""
+    if user is None or user.get("role") == "admin":
+        return None
+    return db.user_account_names(conn, user["id"])
 
 
-def check_login(conn, username: str, password: str) -> bool:
-    """Prueft Benutzer + Passwort. Beide Teile werden immer ausgewertet,
-    damit die Laufzeit nicht verraet, welcher Teil falsch war."""
-    want_user = db.get_setting(conn, "auth_username") or ""
-    want_hash = db.get_setting(conn, "auth_password_hash")
-    user_ok = hmac.compare_digest((username or "").strip(), want_user)
-    pass_ok = verify_password(password or "", want_hash)
-    return user_ok and pass_ok
+def is_admin(user: dict | None) -> bool:
+    return bool(user and user.get("role") == "admin")
+
+
+def bootstrap(conn) -> None:
+    """Legt beim Start den ersten Admin an, falls noch kein Benutzer existiert:
+    bevorzugt aus ADMIN_USER/ADMIN_PASSWORD (ENV), sonst wird ein evtl. noch
+    vorhandener alter Einzel-Login (settings) zum Admin migriert. Gibt es
+    danach immer noch keinen Benutzer, bleibt das UI offen (kein Aussperren)."""
+    if db.count_users(conn) > 0:
+        return
+    env_user = os.environ.get("ADMIN_USER", "").strip()
+    env_pw = os.environ.get("ADMIN_PASSWORD", "")
+    if env_user and env_pw:
+        db.create_user(conn, env_user, hash_password(env_pw), "admin")
+        log.info("Erst-Admin aus ADMIN_USER/ADMIN_PASSWORD angelegt: %s", env_user)
+        return
+    legacy_user = db.get_setting(conn, "auth_username")
+    legacy_hash = db.get_setting(conn, "auth_password_hash")
+    if legacy_user and legacy_hash:
+        db.create_user(conn, legacy_user, legacy_hash, "admin")
+        db.set_setting(conn, "auth_username", "")
+        db.set_setting(conn, "auth_password_hash", "")
+        log.info("Alter Einzel-Login zu Admin migriert: %s", legacy_user)
 
 
 # --------------------------------------------------------------------------

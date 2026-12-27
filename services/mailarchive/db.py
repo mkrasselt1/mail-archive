@@ -444,16 +444,21 @@ def last_fetch_finished(conn):
 
 
 def source_changes(conn, account: str = "", kind: str = "",
-                   limit: int = 50, offset: int = 0) -> list[dict]:
+                   limit: int = 50, offset: int = 0,
+                   allowed: list[str] | None = None) -> list[dict]:
     """Verschwundene IMAP-Fundstellen mit Move-/Delete-Einordnung.
 
     moved = die gleiche Mail (sha) liegt im selben Konto noch in einem anderen
     Ordner auf der Quelle -> verschoben; sonst an der Quelle geloescht.
     Bereits wiederhergestellte Fundstellen (restored_at) werden ausgeblendet.
+    `allowed` schraenkt (fuer eingeschraenkte Benutzer) auf erlaubte Konten ein.
     """
     where = ["o.vanished_at IS NOT NULL", "o.restored_at IS NULL",
              "o.source = 'imap'"]
     params: dict = {"limit": limit, "offset": offset}
+    if allowed is not None:
+        where.append("o.account = ANY(%(allowed)s)")
+        params["allowed"] = list(allowed)
     if account:
         where.append("o.account = %(account)s")
         params["account"] = account
@@ -485,11 +490,15 @@ def source_changes(conn, account: str = "", kind: str = "",
         return cur.fetchall()
 
 
-def count_source_changes(conn, account: str = "") -> dict:
+def count_source_changes(conn, account: str = "",
+                         allowed: list[str] | None = None) -> dict:
     """Anzahl verschwundener Fundstellen, getrennt nach verschoben/geloescht."""
     where = ["o.vanished_at IS NOT NULL", "o.restored_at IS NULL",
              "o.source = 'imap'"]
     params: dict = {}
+    if allowed is not None:
+        where.append("o.account = ANY(%(allowed)s)")
+        params["allowed"] = list(allowed)
     if account:
         where.append("o.account = %(account)s")
         params["account"] = account
@@ -517,16 +526,23 @@ def count_source_changes(conn, account: str = "") -> dict:
         return {"moved": moved, "deleted": deleted, "total": moved + deleted}
 
 
-def message_history(conn, sha: str) -> list[dict]:
+def message_history(conn, sha: str,
+                    allowed: list[str] | None = None) -> list[dict]:
     """Chronologischer Verlauf einer Mail ueber die Abrufe hinweg:
     Archivierung je Fundstelle plus vanished/reappeared-Ereignisse.
+    `allowed` beschraenkt (fuer eingeschraenkte Benutzer) auf erlaubte Konten.
     """
+    acc_sql = ""
+    acc_params: list = []
+    if allowed is not None:
+        acc_sql = " AND account = ANY(%s)"
+        acc_params = [list(allowed)]
     events: list[dict] = []
     with conn.cursor() as cur:
         cur.execute(
             "SELECT account, folder, uid, source, seen_at, vanished_at "
-            "FROM occurrences WHERE sha256 = %s ORDER BY seen_at",
-            (sha,),
+            "FROM occurrences WHERE sha256 = %s" + acc_sql + " ORDER BY seen_at",
+            (sha, *acc_params),
         )
         for o in cur.fetchall():
             events.append({
@@ -536,8 +552,8 @@ def message_history(conn, sha: str) -> list[dict]:
             })
         cur.execute(
             "SELECT account, folder, uid, kind, at FROM fetch_events "
-            "WHERE sha256 = %s ORDER BY at",
-            (sha,),
+            "WHERE sha256 = %s" + acc_sql + " ORDER BY at",
+            (sha, *acc_params),
         )
         for e in cur.fetchall():
             events.append({
@@ -675,3 +691,107 @@ def set_setting(conn, key: str, value: str) -> None:
             """,
             (key, str(value)),
         )
+
+
+# --------------------------------------------------------------------------
+# Benutzer (Mandantenfaehigkeit)
+# --------------------------------------------------------------------------
+
+def count_users(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS c FROM users")
+        return cur.fetchone()["c"]
+
+
+def count_admins(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) AS c FROM users WHERE role = 'admin'")
+        return cur.fetchone()["c"]
+
+
+def get_user(conn, username: str) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM users WHERE username = %s", (username,))
+        return cur.fetchone()
+
+
+def get_user_by_id(conn, user_id: int) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+        return cur.fetchone()
+
+
+def list_users(conn) -> list[dict]:
+    """Alle Benutzer mit ihrer Kontenliste (accounts = [] bei Admins ueblich)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT u.id, u.username, u.role, u.created_at,
+                   coalesce(array_agg(ua.account ORDER BY ua.account)
+                            FILTER (WHERE ua.account IS NOT NULL), '{}') AS accounts
+            FROM users u
+            LEFT JOIN user_accounts ua ON ua.user_id = u.id
+            GROUP BY u.id ORDER BY u.username
+            """
+        )
+        return cur.fetchall()
+
+
+def create_user(conn, username: str, password_hash: str, role: str = "user") -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO users (username, password_hash, role) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            (username.strip(), password_hash, role),
+        )
+        return cur.fetchone()["id"]
+
+
+def set_user_password(conn, user_id: int, password_hash: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s",
+                    (password_hash, user_id))
+
+
+def set_user_role(conn, user_id: int, role: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("UPDATE users SET role = %s WHERE id = %s", (role, user_id))
+
+
+def delete_user(conn, user_id: int) -> None:
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+
+
+def user_account_names(conn, user_id: int) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT account FROM user_accounts WHERE user_id = %s ORDER BY account",
+            (user_id,),
+        )
+        return [r["account"] for r in cur.fetchall()]
+
+
+def set_user_accounts(conn, user_id: int, accounts: list[str]) -> None:
+    """Ersetzt die Kontenzuordnung eines Benutzers komplett."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM user_accounts WHERE user_id = %s", (user_id,))
+        for acc in dict.fromkeys(a.strip() for a in accounts if a.strip()):
+            cur.execute(
+                "INSERT INTO user_accounts (user_id, account) VALUES (%s, %s) "
+                "ON CONFLICT DO NOTHING",
+                (user_id, acc),
+            )
+
+
+def sha_in_accounts(conn, sha: str, accounts: list[str]) -> bool:
+    """True, wenn die Mail (sha) in mindestens einem der Konten eine Fundstelle
+    hat – fuer die Zugriffspruefung auf Einzelnachrichten/Rohmail/Anhaenge."""
+    if not accounts:
+        return False
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM occurrences WHERE sha256 = %s AND account = ANY(%s) LIMIT 1",
+            (sha, list(accounts)),
+        )
+        return cur.fetchone() is not None

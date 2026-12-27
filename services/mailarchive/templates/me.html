@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Eigenes Konto · Mail-Archiv{% endblock %}
+{% block content %}
+<section class="card">
+    <h2>Eigenes Konto</h2>
+    {% if msg %}<p class="hint">{{ msg }}</p>{% endif %}
+    <p class="hint">Angemeldet als <strong>{{ me.username }}</strong>
+        ({{ 'Admin' if me.role == 'admin' else 'Benutzer' }}).</p>
+    {% if my_accounts is not none %}
+    <p class="hint">Sichtbare Konten:
+        {% if my_accounts %}{{ my_accounts|join(', ') }}{% else %}<em>keine zugeordnet</em>{% endif %}
+    </p>
+    {% endif %}
+
+    <h3>Passwort ändern</h3>
+    <form action="/me/password" method="post" class="gridform">
+        <label>Aktuelles Passwort
+            <input type="password" name="current_password" autocomplete="current-password" required>
+        </label>
+        <label>Neues Passwort
+            <input type="password" name="new_password" autocomplete="new-password"
+                   placeholder="mind. 6 Zeichen" required>
+        </label>
+        <label>Neues Passwort (Wdh.)
+            <input type="password" name="new_password2" autocomplete="new-password" required>
+        </label>
+        <button type="submit">Passwort ändern</button>
+    </form>
+</section>
+{% endblock %}

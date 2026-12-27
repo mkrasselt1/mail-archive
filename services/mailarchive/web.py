@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
     global pool
     boot = db.connect()
     db.init_schema(boot)
+    auth.bootstrap(boot)  # Erst-Admin aus ENV/Alt-Login anlegen (einmalig)
     boot.close()
     pool = ConnectionPool(
         config.DATABASE_URL,
@@ -80,6 +81,8 @@ templates.env.filters["d"] = lambda v: v.strftime("%Y-%m-%d") if v else ""
 # Offen erreichbar: Login/Logout, Health-Check und statische Dateien (CSS).
 _PUBLIC_PATHS = {"/login", "/logout", "/healthz"}
 _PUBLIC_PREFIXES = ("/static/",)
+# Nur fuer Admins: Konten-/Benutzerverwaltung und Wartungsjobs.
+_ADMIN_PREFIXES = ("/settings",)
 
 # Secure-Flag am Session-Cookie: hinter einem HTTPS-Reverse-Proxy COOKIE_SECURE=1
 # setzen, damit das Cookie nur verschluesselt uebertragen wird.
@@ -95,13 +98,16 @@ def _safe_next(nxt: str) -> str:
 
 
 def _auth_context(token: str | None) -> dict:
-    """Synchron (laeuft im Threadpool): Zugriffsschutz-Status + Cookie-Benutzer."""
+    """Synchron (laeuft im Threadpool): Zugriffsschutz-Status + angemeldeter
+    Benutzer-Datensatz (dict) oder None."""
     assert pool is not None
     with pool.connection() as conn:
-        if not auth.credentials_set(conn):
+        if not auth.protection_on(conn):
             return {"configured": False, "user": None}
         secret = auth.session_secret(conn)
-    return {"configured": True, "user": auth.read_cookie(secret, token)}
+        username = auth.read_cookie(secret, token)
+        user = db.get_user(conn, username) if username else None
+    return {"configured": True, "user": user}
 
 
 @app.middleware("http")
@@ -117,14 +123,41 @@ async def require_login(request: Request, call_next):
     if ctx["configured"] and not ctx["user"]:
         nxt = request.url.path + (("?" + request.url.query) if request.url.query else "")
         return RedirectResponse(f"/login?next={quote(nxt, safe='')}", status_code=303)
+    # Admin-geschuetzte Bereiche: eingeschraenkte Benutzer fliegen zurueck zur Suche.
+    if (ctx["user"] and not auth.is_admin(ctx["user"])
+            and any(path == p or path.startswith(p + "/") or path.startswith(p)
+                    for p in _ADMIN_PREFIXES)):
+        return RedirectResponse("/", status_code=303)
     return await call_next(request)
+
+
+# -- Zugriffs-Helfer (werden in den Ansichten benutzt) --------------------
+
+def _user(request: Request) -> dict | None:
+    return getattr(request.state, "user", None)
+
+
+def _is_admin(request: Request) -> bool:
+    return auth.is_admin(_user(request))
+
+
+def _allowed(conn, request: Request) -> list[str] | None:
+    """Erlaubte Kontonamen fuer den aktuellen Request. None = alle."""
+    return auth.allowed_accounts(conn, _user(request))
+
+
+def _limit_accounts(accounts: list[str], allowed: list[str] | None) -> list[str]:
+    if allowed is None:
+        return accounts
+    allow = set(allowed)
+    return [a for a in accounts if a in allow]
 
 
 @app.get("/login", response_class=HTMLResponse)
 def login_form(request: Request, next: str = Query("/"), error: str = Query("")):
     assert pool is not None
     with pool.connection() as conn:
-        if not auth.credentials_set(conn):
+        if not auth.protection_on(conn):
             return RedirectResponse("/", status_code=303)
     return templates.TemplateResponse("login.html", {
         "request": request, "next": _safe_next(next), "error": bool(error), "nav": "",
@@ -139,16 +172,16 @@ def login_submit(
 ):
     assert pool is not None
     with pool.connection() as conn:
-        if not auth.credentials_set(conn):
+        if not auth.protection_on(conn):
             return RedirectResponse("/", status_code=303)
-        ok = auth.check_login(conn, username, password)
-        secret = auth.session_secret(conn) if ok else None
-    if not ok:
+        user = auth.check_login(conn, username, password)
+        secret = auth.session_secret(conn) if user else None
+    if not user:
         return RedirectResponse(
             f"/login?error=1&next={quote(_safe_next(next), safe='')}", status_code=303)
     resp = RedirectResponse(_safe_next(next), status_code=303)
     resp.set_cookie(
-        auth.COOKIE, auth.make_cookie(secret, username.strip()),
+        auth.COOKIE, auth.make_cookie(secret, user["username"]),
         max_age=auth.MAX_AGE, httponly=True, samesite="lax", path="/",
         secure=_COOKIE_SECURE,
     )
@@ -162,19 +195,60 @@ def logout():
     return resp
 
 
+@app.get("/me", response_class=HTMLResponse)
+def me_form(request: Request, msg: str = Query("")):
+    """Eigenes Konto: Passwort aendern (fuer alle angemeldeten Benutzer)."""
+    user = _user(request)
+    if not user:  # Schutz aus -> kein eigenes Konto
+        return RedirectResponse("/", status_code=303)
+    with pool.connection() as conn:
+        accounts = db.user_account_names(conn, user["id"]) if not auth.is_admin(user) else None
+    return templates.TemplateResponse("me.html", {
+        "request": request, "me": user, "my_accounts": accounts,
+        "msg": msg, "nav": "",
+    })
+
+
+@app.post("/me/password")
+def me_password(
+    request: Request,
+    current_password: str = Form(""),
+    new_password: str = Form(""),
+    new_password2: str = Form(""),
+):
+    user = _user(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    assert pool is not None
+    with pool.connection() as conn:
+        if not auth.check_login(conn, user["username"], current_password):
+            return RedirectResponse("/me?msg=Aktuelles+Passwort+ist+falsch", status_code=303)
+        if len(new_password) < 6:
+            return RedirectResponse(
+                "/me?msg=Passwort+zu+kurz+(mind.+6+Zeichen)", status_code=303)
+        if new_password != new_password2:
+            return RedirectResponse(
+                "/me?msg=Passwoerter+stimmen+nicht+ueberein", status_code=303)
+        db.set_user_password(conn, user["id"], auth.hash_password(new_password))
+    return RedirectResponse("/me?msg=Passwort+geaendert", status_code=303)
+
+
 # --------------------------------------------------------------------------
 # Hilfsfunktionen
 # --------------------------------------------------------------------------
 
-def _occurrences(conn, sha_list):
+def _occurrences(conn, sha_list, allowed: list[str] | None = None):
     if not sha_list:
         return {}
+    sql = ("SELECT sha256, account, folder, source, uid, direction, internaldate "
+           "FROM occurrences WHERE sha256 = ANY(%(shas)s)")
+    params: dict = {"shas": sha_list}
+    if allowed is not None:  # Fundstellen fremder Konten nicht anzeigen
+        sql += " AND account = ANY(%(allowed)s)"
+        params["allowed"] = list(allowed)
+    sql += " ORDER BY account, folder"
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT sha256, account, folder, source, uid, direction, internaldate "
-            "FROM occurrences WHERE sha256 = ANY(%s) ORDER BY account, folder",
-            (sha_list,),
-        )
+        cur.execute(sql, params)
         out = {}
         for row in cur.fetchall():
             out.setdefault(row["sha256"], []).append(row)
@@ -219,7 +293,10 @@ def home(
     assert pool is not None
     offset = (page - 1) * PAGE_SIZE
     with pool.connection() as conn:
-        accounts = _distinct_accounts(conn)
+        allowed = _allowed(conn, request)
+        accounts = _limit_accounts(_distinct_accounts(conn), allowed)
+        if allowed is not None and account and account not in allowed:
+            account = ""
         cross_default = _as_bool(db.get_setting(conn, "search_cross_account", "1"))
         cross_on = _as_bool(cross) if cross != "" else cross_default
         # Ohne "alle Konten" und ohne gewaehltes Konto -> auf erstes Konto einschraenken
@@ -244,6 +321,9 @@ def home(
         if direction in ("in", "out"):
             params["direction"] = direction
             occ.append("coalesce(o.direction, 'in') = %(direction)s")
+        if allowed is not None:
+            params["allowed"] = allowed
+            occ.append("o.account = ANY(%(allowed)s)")
         if occ:
             where.append(
                 "EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = m.sha256 AND "
@@ -277,12 +357,22 @@ def home(
             rows = cur.fetchall()
             cur.execute(f"SELECT count(*) AS c FROM messages m{where_sql}", params)
             total = cur.fetchone()["c"]
-            cur.execute("SELECT count(*) AS c FROM messages")
-            stat_messages = cur.fetchone()["c"]
-            cur.execute("SELECT count(*) AS c FROM occurrences")
-            stat_occ = cur.fetchone()["c"]
+            if allowed is None:
+                cur.execute("SELECT count(*) AS c FROM messages")
+                stat_messages = cur.fetchone()["c"]
+                cur.execute("SELECT count(*) AS c FROM occurrences")
+                stat_occ = cur.fetchone()["c"]
+            else:
+                cur.execute(
+                    "SELECT count(DISTINCT sha256) AS c FROM occurrences "
+                    "WHERE account = ANY(%s)", (allowed,))
+                stat_messages = cur.fetchone()["c"]
+                cur.execute(
+                    "SELECT count(*) AS c FROM occurrences WHERE account = ANY(%s)",
+                    (allowed,))
+                stat_occ = cur.fetchone()["c"]
 
-        occmap = _occurrences(conn, [r["sha256"] for r in rows])
+        occmap = _occurrences(conn, [r["sha256"] for r in rows], allowed)
     for r in rows:
         r["occurrences"] = occmap.get(r["sha256"], [])
         r["snippet"] = _safe_snippet(r.get("snippet"))
@@ -302,20 +392,28 @@ def home(
 def thread(request: Request, id: str = Query(...)):
     assert pool is not None
     with pool.connection() as conn:
+        allowed = _allowed(conn, request)
+        where = ["thread_id = %(id)s"]
+        params: dict = {"id": id}
+        if allowed is not None:  # nur Mails sichtbar, die in erlaubten Konten liegen
+            where.append(
+                "EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = messages.sha256 "
+                "AND o.account = ANY(%(allowed)s))")
+            params["allowed"] = allowed
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT sha256, message_id, thread_id, subject, from_addr, from_name,
                        to_addrs, cc_addrs, date_sent, has_attachments, size_bytes, body_text
-                FROM messages WHERE thread_id = %s
+                FROM messages WHERE {" AND ".join(where)}
                 ORDER BY date_sent ASC NULLS FIRST, created_at ASC
                 """,
-                (id,),
+                params,
             )
             rows = cur.fetchall()
         if not rows:
             raise HTTPException(status_code=404, detail="Thread nicht gefunden")
-        occmap = _occurrences(conn, [r["sha256"] for r in rows])
+        occmap = _occurrences(conn, [r["sha256"] for r in rows], allowed)
 
     mid_counts = {}
     for r in rows:
@@ -335,13 +433,16 @@ def thread(request: Request, id: str = Query(...)):
 def message(request: Request, sha: str):
     assert pool is not None
     with pool.connection() as conn:
+        allowed = _allowed(conn, request)
+        if allowed is not None and not db.sha_in_accounts(conn, sha, allowed):
+            raise HTTPException(status_code=404, detail="Nachricht nicht gefunden")
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM messages WHERE sha256 = %s", (sha,))
             msg = cur.fetchone()
         if not msg:
             raise HTTPException(status_code=404, detail="Nachricht nicht gefunden")
-        occ = _occurrences(conn, [sha]).get(sha, [])
-        history = db.message_history(conn, sha)
+        occ = _occurrences(conn, [sha], allowed).get(sha, [])
+        history = db.message_history(conn, sha, allowed)
 
     attachments = []
     try:
@@ -407,7 +508,10 @@ def mailbox(
     assert pool is not None
     offset = (page - 1) * PAGE_SIZE
     with pool.connection() as conn:
-        accounts = _distinct_accounts(conn)
+        allowed = _allowed(conn, request)
+        accounts = _limit_accounts(_distinct_accounts(conn), allowed)
+        if allowed is not None and account and account not in allowed:
+            account = ""  # Kein Zugriff auf fremde Konten
         folders, rows, total = [], [], 0
         asof_cond = ""
         params = {}
@@ -483,9 +587,15 @@ def timeline(
     if gran not in ("day", "week", "month"):
         gran = "month"
     with pool.connection() as conn:
-        accounts = _distinct_accounts(conn)
+        allowed = _allowed(conn, request)
+        accounts = _limit_accounts(_distinct_accounts(conn), allowed)
+        if allowed is not None and account and account not in allowed:
+            account = ""
         where = ["m.date_sent IS NOT NULL"]
         params = {"gran": gran}
+        if allowed is not None:
+            params["allowed"] = allowed
+            where.append("o.account = ANY(%(allowed)s)")
         if account:
             params["account"] = account
             where.append("o.account = %(account)s")
@@ -565,10 +675,13 @@ def changes(
         kind = ""
     offset = (page - 1) * PAGE_SIZE
     with pool.connection() as conn:
-        accounts = _distinct_accounts(conn)
-        counts = db.count_source_changes(conn, account)
-        rows = db.source_changes(conn, account, kind, PAGE_SIZE, offset)
-        runs = db.list_fetch_runs(conn, 10)
+        allowed = _allowed(conn, request)
+        accounts = _limit_accounts(_distinct_accounts(conn), allowed)
+        if allowed is not None and account and account not in allowed:
+            account = ""
+        counts = db.count_source_changes(conn, account, allowed=allowed)
+        rows = db.source_changes(conn, account, kind, PAGE_SIZE, offset, allowed=allowed)
+        runs = db.list_fetch_runs(conn, 10) if _is_admin(request) else []
         last_check = db.last_fetch_finished(conn)
     for r in rows:
         r["moved"] = bool(r.get("now_in"))
@@ -580,6 +693,7 @@ def changes(
         "kind": kind, "rows": rows, "counts": counts, "runs": runs,
         "last_check": last_check, "page": page, "total": shown,
         "has_next": offset + len(rows) < shown, "msg": msg, "nav": "changes",
+        "can_restore": _is_admin(request),
     })
 
 
@@ -650,6 +764,7 @@ def _do_restore(conn, sha: str, account: str, folder: str, uid: str) -> dict:
 
 @app.post("/changes/restore")
 def changes_restore(
+    request: Request,
     sha: str = Form(...),
     account: str = Form(...),
     folder: str = Form(...),
@@ -658,6 +773,9 @@ def changes_restore(
     back_kind: str = Form(""),
 ):
     assert pool is not None
+    # Wiederherstellen schreibt auf den Mailserver -> nur Admins.
+    if request.state.auth_on and not _is_admin(request):
+        raise HTTPException(status_code=403, detail="Nur Admins dürfen wiederherstellen.")
     with pool.connection() as conn:
         res = _do_restore(conn, sha, account, folder, uid)
     qs = f"account={quote(back_account)}&kind={quote(back_kind)}&msg={quote(res['msg'])}"
@@ -695,8 +813,8 @@ def settings(request: Request, msg: str = Query("")):
         accounts = db.list_accounts(conn)
         poll_interval = db.get_setting(conn, "poll_interval", "300")
         cross_default = _as_bool(db.get_setting(conn, "search_cross_account", "1"))
-        auth_on = auth.credentials_set(conn)
-        auth_user = db.get_setting(conn, "auth_username", "") or ""
+        users = db.list_users(conn)
+        all_accounts = _distinct_accounts(conn)
     for a in accounts:
         f = a.get("folders")
         a["folders_display"] = "ALL" if (f == "ALL" or f is None) else ", ".join(f)
@@ -705,62 +823,76 @@ def settings(request: Request, msg: str = Query("")):
     return templates.TemplateResponse("settings.html", {
         "request": request, "accounts": accounts, "poll_interval": poll_interval,
         "cross_default": cross_default, "crypto_ok": crypto.available(),
-        "auth_on": auth_on, "auth_user": auth_user,
+        "users": users, "all_accounts": all_accounts, "me": _user(request),
         "msg": msg, "nav": "settings",
     })
 
 
-@app.post("/settings/auth")
-def settings_auth(
-    username: str = Form(...),
-    current_password: str = Form(""),
-    new_password: str = Form(""),
-    new_password2: str = Form(""),
-):
-    """Zugangsdaten fuers Web-UI setzen oder aendern.
+def _redir_users(text: str):
+    return RedirectResponse(f"/settings?msg={quote(text)}#users", status_code=303)
 
-    Ist bereits ein Schutz aktiv, ist das aktuelle Passwort noetig. Beim
-    erstmaligen Einrichten genuegen Benutzername + neues Passwort (2x).
-    """
+
+@app.post("/settings/users")
+def settings_users_create(
+    username: str = Form(...),
+    password: str = Form(...),
+    role: str = Form("user"),
+    accounts: list[str] = Form(default=[]),
+):
+    """Neuen Benutzer anlegen (nur Admins; per Middleware abgesichert)."""
     assert pool is not None
     username = username.strip()
+    role = "admin" if role == "admin" else "user"
+    if not username:
+        return _redir_users("Benutzername fehlt")
+    if len(password) < 6:
+        return _redir_users("Passwort zu kurz (mind. 6 Zeichen)")
     with pool.connection() as conn:
-        already = auth.credentials_set(conn)
-        if already:
-            cur_user = db.get_setting(conn, "auth_username", "") or ""
-            if not auth.check_login(conn, cur_user, current_password):
-                return RedirectResponse(
-                    "/settings?msg=Aktuelles+Passwort+ist+falsch", status_code=303)
-        if not username:
-            return RedirectResponse(
-                "/settings?msg=Benutzername+fehlt", status_code=303)
-        want_pw = bool(new_password) or not already
-        if want_pw:
+        if db.get_user(conn, username):
+            return _redir_users(f"Benutzer „{username}“ gibt es schon")
+        uid = db.create_user(conn, username, auth.hash_password(password), role)
+        if role != "admin":
+            db.set_user_accounts(conn, uid, accounts)
+    return _redir_users(f"Benutzer „{username}“ angelegt")
+
+
+@app.post("/settings/users/{uid}")
+def settings_users_update(
+    uid: int,
+    role: str = Form("user"),
+    new_password: str = Form(""),
+    accounts: list[str] = Form(default=[]),
+):
+    """Rolle, Kontenzuordnung und optional das Passwort eines Benutzers aendern."""
+    assert pool is not None
+    role = "admin" if role == "admin" else "user"
+    with pool.connection() as conn:
+        u = db.get_user_by_id(conn, uid)
+        if not u:
+            return _redir_users("Benutzer nicht gefunden")
+        # Letzten Admin nicht zum normalen Benutzer herabstufen (Aussperrschutz).
+        if u["role"] == "admin" and role != "admin" and db.count_admins(conn) <= 1:
+            return _redir_users("Der letzte Admin kann nicht herabgestuft werden")
+        if new_password:
             if len(new_password) < 6:
-                return RedirectResponse(
-                    "/settings?msg=Passwort+zu+kurz+(mind.+6+Zeichen)", status_code=303)
-            if new_password != new_password2:
-                return RedirectResponse(
-                    "/settings?msg=Passwoerter+stimmen+nicht+ueberein", status_code=303)
-            auth.set_credentials(conn, username, new_password)
-            text = "Zugangsdaten+gespeichert"
-        else:
-            auth.set_username(conn, username)
-            text = "Benutzername+geaendert"
-    return RedirectResponse(f"/settings?msg={text}", status_code=303)
+                return _redir_users("Passwort zu kurz (mind. 6 Zeichen)")
+            db.set_user_password(conn, uid, auth.hash_password(new_password))
+        db.set_user_role(conn, uid, role)
+        db.set_user_accounts(conn, uid, [] if role == "admin" else accounts)
+    return _redir_users(f"Benutzer „{u['username']}“ gespeichert")
 
 
-@app.post("/settings/auth/disable")
-def settings_auth_disable(current_password: str = Form("")):
+@app.post("/settings/users/{uid}/delete")
+def settings_users_delete(uid: int):
     assert pool is not None
     with pool.connection() as conn:
-        if auth.credentials_set(conn):
-            cur_user = db.get_setting(conn, "auth_username", "") or ""
-            if not auth.check_login(conn, cur_user, current_password):
-                return RedirectResponse(
-                    "/settings?msg=Aktuelles+Passwort+ist+falsch", status_code=303)
-            auth.clear_credentials(conn)
-    return RedirectResponse("/settings?msg=Zugriffsschutz+deaktiviert", status_code=303)
+        u = db.get_user_by_id(conn, uid)
+        if not u:
+            return _redir_users("Benutzer nicht gefunden")
+        if u["role"] == "admin" and db.count_admins(conn) <= 1:
+            return _redir_users("Der letzte Admin kann nicht geloescht werden")
+        db.delete_user(conn, uid)
+    return _redir_users(f"Benutzer „{u['username']}“ geloescht")
 
 
 @app.post("/settings/global")
@@ -1002,11 +1134,15 @@ def settings_reindex_headers_status():
 # --------------------------------------------------------------------------
 
 @app.get("/raw/{sha}")
-def raw(sha: str):
+def raw(request: Request, sha: str):
     assert pool is not None
-    with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT raw_path FROM messages WHERE sha256 = %s", (sha,))
-        row = cur.fetchone()
+    with pool.connection() as conn:
+        allowed = _allowed(conn, request)
+        if allowed is not None and not db.sha_in_accounts(conn, sha, allowed):
+            raise HTTPException(status_code=404, detail="Nicht gefunden")
+        with conn.cursor() as cur:
+            cur.execute("SELECT raw_path FROM messages WHERE sha256 = %s", (sha,))
+            row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Nicht gefunden")
     try:
@@ -1019,11 +1155,15 @@ def raw(sha: str):
 
 
 @app.get("/attachment/{sha}/{idx}")
-def attachment(sha: str, idx: int):
+def attachment(request: Request, sha: str, idx: int):
     assert pool is not None
-    with pool.connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT raw_path FROM messages WHERE sha256 = %s", (sha,))
-        row = cur.fetchone()
+    with pool.connection() as conn:
+        allowed = _allowed(conn, request)
+        if allowed is not None and not db.sha_in_accounts(conn, sha, allowed):
+            raise HTTPException(status_code=404, detail="Nicht gefunden")
+        with conn.cursor() as cur:
+            cur.execute("SELECT raw_path FROM messages WHERE sha256 = %s", (sha,))
+            row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Nicht gefunden")
     try:
@@ -1043,6 +1183,7 @@ def attachment(sha: str, idx: int):
 
 @app.get("/export")
 def export_messages(
+    request: Request,
     q: str = Query(""),
     account: str = Query(""),
     direction: str = Query(""),
@@ -1056,11 +1197,18 @@ def export_messages(
 
     Dieselben Filter wie in Suche (q/Konto/Richtung/Datum) bzw. Postfach
     (Konto/Ordner/Stand) – exportiert wird der komplette Treffersatz, nicht nur
-    die aktuelle Seite. Nur lesend; der Store bleibt unberührt.
+    die aktuelle Seite. Nur lesend; der Store bleibt unberührt. Eingeschraenkte
+    Benutzer exportieren nur ihre erlaubten Konten.
     """
     assert pool is not None
     fmt = "zip" if fmt == "zip" else "mbox"
+    with pool.connection() as conn:
+        allowed = _allowed(conn, request)
+    if allowed is not None and account and account not in allowed:
+        account = ""
     where, params = [], {}
+    if allowed is not None:
+        params["allowed"] = allowed
     if q.strip():
         params["q"] = q
         where.append("m.fts @@ websearch_to_tsquery('german', %(q)s)")
@@ -1083,6 +1231,8 @@ def export_messages(
     if folder:
         params["folder"] = folder
         occ.append("o.folder = %(folder)s")
+    if allowed is not None:
+        occ.append("o.account = ANY(%(allowed)s)")
     if occ:
         where.append(
             "EXISTS (SELECT 1 FROM occurrences o WHERE o.sha256 = m.sha256 AND "

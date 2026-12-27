@@ -14,10 +14,13 @@
         <a href="/mailbox" class="{{ 'active' if nav == 'mailbox' else '' }}">Postfach</a>
         <a href="/timeline" class="{{ 'active' if nav == 'timeline' else '' }}">Zeitachse</a>
         <a href="/changes" class="{{ 'active' if nav == 'changes' else '' }}">Änderungen</a>
+        {% if (not request.state.auth_on) or (request.state.user and request.state.user.role == 'admin') %}
         <a href="/settings" class="{{ 'active' if nav == 'settings' else '' }}">Einstellungen</a>
+        {% endif %}
     </nav>
     {% if request.state.auth_on and request.state.user %}
-    <a class="logout" href="/logout" title="Abmelden">⎋ {{ request.state.user }}</a>
+    <a class="logout" href="/me" title="Eigenes Konto">⎋ {{ request.state.user.username }}</a>
+    <a class="logout" href="/logout" title="Abmelden">Abmelden</a>
     {% endif %}
 </header>
 <main>

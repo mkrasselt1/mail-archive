@@ -47,44 +47,88 @@
     neu berechnen lassen.</p>
 </section>
 
-<section class="card">
-    <h2>Zugriffsschutz
-        {% if auth_on %}<span class="pill on">aktiv</span>
-        {% else %}<span class="pill off">aus</span>{% endif %}
+<section class="card" id="users">
+    <h2>Benutzer &amp; Zugriff
+        {% if users %}<span class="pill on">{{ users|length }}</span>
+        {% else %}<span class="pill off">keine</span>{% endif %}
     </h2>
-    {% if auth_on %}
-    <p class="hint">Das Web-UI ist mit Benutzername und Passwort geschützt.
-    Zum Ändern bitte das aktuelle Passwort eingeben.</p>
+    {% if not users %}
+    <p class="hint warn">Es ist derzeit <strong>kein Benutzer</strong> angelegt – das
+    Web-UI ist ohne Anmeldung erreichbar. Lege unten einen <strong>Admin</strong> an,
+    um den Zugriff zu schützen.</p>
     {% else %}
-    <p class="hint warn">Das Web-UI ist derzeit <strong>ohne Anmeldung</strong>
-    erreichbar. Lege einen Benutzernamen und ein Passwort fest, um es zu schützen.</p>
+    <p class="hint">Admins sehen alle Konten und verwalten Benutzer. Normale Benutzer
+    sehen nur die ihnen zugeordneten Konten und können nur ihr eigenes Passwort ändern.
+    Wiederherstellen von Mails ist Admins vorbehalten.</p>
     {% endif %}
-    <form action="/settings/auth" method="post" class="gridform">
-        <label>Benutzername
-            <input name="username" value="{{ auth_user }}" autocomplete="username" required>
-        </label>
-        {% if auth_on %}
-        <label>Aktuelles Passwort
-            <input type="password" name="current_password" autocomplete="current-password"
-                   placeholder="zum Bestätigen von Änderungen">
-        </label>
-        {% endif %}
-        <label>{{ 'Neues Passwort' if auth_on else 'Passwort' }}
-            <input type="password" name="new_password" autocomplete="new-password"
-                   placeholder="{{ 'leer = unverändert' if auth_on else 'mind. 6 Zeichen' }}">
-        </label>
-        <label>{{ 'Neues Passwort (Wdh.)' if auth_on else 'Passwort (Wdh.)' }}
-            <input type="password" name="new_password2" autocomplete="new-password">
-        </label>
-        <button type="submit">{{ 'Speichern' if auth_on else 'Schutz aktivieren' }}</button>
+
+    {% for u in users %}
+    <form action="/settings/users/{{ u.id }}" method="post" class="userform">
+        <div class="userhead">
+            <strong>{{ u.username }}</strong>
+            {% if u.id == me.id %}<span class="pill on">du</span>{% endif %}
+        </div>
+        <div class="userrow">
+            <label>Rolle
+                <select name="role">
+                    <option value="user" {{ 'selected' if u.role != 'admin' else '' }}>Benutzer</option>
+                    <option value="admin" {{ 'selected' if u.role == 'admin' else '' }}>Admin</option>
+                </select>
+            </label>
+            <label>Neues Passwort
+                <input type="password" name="new_password" autocomplete="new-password"
+                       placeholder="leer = unverändert">
+            </label>
+        </div>
+        <fieldset class="accsel" data-role-hide="admin">
+            <legend>Konten (nur für normale Benutzer)</legend>
+            {% for acc in all_accounts %}
+            <label class="accchk"><input type="checkbox" name="accounts" value="{{ acc }}"
+                {{ 'checked' if acc in u.accounts else '' }}> {{ acc }}</label>
+            {% else %}
+            <span class="hint">Noch keine Konten im Archiv.</span>
+            {% endfor %}
+        </fieldset>
+        <div class="useractions">
+            <button type="submit">Speichern</button>
+        </div>
     </form>
-    {% if auth_on %}
-    <form action="/settings/auth/disable" method="post" class="accactions"
-          onsubmit="return confirm('Zugriffsschutz wirklich deaktivieren? Das Web-UI ist danach ohne Anmeldung erreichbar.');">
-        <input type="password" name="current_password" placeholder="Aktuelles Passwort" required>
-        <button type="submit" class="danger">Schutz deaktivieren</button>
+    <form action="/settings/users/{{ u.id }}/delete" method="post" class="accactions"
+          onsubmit="return confirm('Benutzer „{{ u.username }}“ wirklich löschen?');">
+        <button type="submit" class="danger">Löschen</button>
     </form>
-    {% endif %}
+    <hr class="usersep">
+    {% endfor %}
+
+    <h3>Neuen Benutzer anlegen</h3>
+    <form action="/settings/users" method="post" class="userform">
+        <div class="userrow">
+            <label>Benutzername
+                <input name="username" autocomplete="off" required>
+            </label>
+            <label>Passwort
+                <input type="password" name="password" autocomplete="new-password"
+                       placeholder="mind. 6 Zeichen" required>
+            </label>
+            <label>Rolle
+                <select name="role">
+                    <option value="user">Benutzer</option>
+                    <option value="admin">Admin</option>
+                </select>
+            </label>
+        </div>
+        <fieldset class="accsel">
+            <legend>Konten (nur für normale Benutzer)</legend>
+            {% for acc in all_accounts %}
+            <label class="accchk"><input type="checkbox" name="accounts" value="{{ acc }}"> {{ acc }}</label>
+            {% else %}
+            <span class="hint">Noch keine Konten im Archiv.</span>
+            {% endfor %}
+        </fieldset>
+        <div class="useractions">
+            <button type="submit">Benutzer anlegen</button>
+        </div>
+    </form>
 </section>
 
 <section class="card">
@@ -267,5 +311,17 @@ async function pollDirections(btn, out) {
         out.textContent = '✗ ' + e; out.className = 'testresult fail'; btn.disabled = false;
     }
 }
+// Kontenauswahl ausblenden, wenn Rolle = Admin (Admins sehen ohnehin alles).
+function syncRoleAcc(form) {
+    const role = form.querySelector('select[name="role"]');
+    const acc = form.querySelector('.accsel');
+    if (!role || !acc) return;
+    acc.style.display = (role.value === 'admin') ? 'none' : '';
+}
+document.querySelectorAll('.userform').forEach(f => {
+    syncRoleAcc(f);
+    const role = f.querySelector('select[name="role"]');
+    if (role) role.addEventListener('change', () => syncRoleAcc(f));
+});
 </script>
 {% endblock %}

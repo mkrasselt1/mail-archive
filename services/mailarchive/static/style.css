@@ -331,3 +331,21 @@ table.runs th, table.runs td { padding: .2rem .5rem; text-align: left; }
 }
 .exportbar a:hover { background: var(--panel); border-color: var(--accent);
     color: var(--accent); text-decoration: none; }
+
+/* --- Benutzerverwaltung --- */
+.userform { margin: .2rem 0 .4rem; }
+.userhead { margin: .3rem 0; font-size: 1.02rem; }
+.userhead .pill { margin-left: .4rem; }
+.userrow { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-end; }
+.userrow label { display: flex; flex-direction: column; gap: .25rem;
+    font-size: .82rem; color: var(--muted); }
+.userrow input, .userrow select {
+    padding: .4rem .5rem; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--panel2); color: var(--fg); font-size: .92rem; min-width: 11rem; }
+.accsel { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .7rem;
+    margin: .55rem 0; display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
+.accsel legend { font-size: .8rem; color: var(--muted); padding: 0 .3rem; }
+.accchk { display: inline-flex; align-items: center; gap: .3rem;
+    font-size: .88rem; color: var(--fg); }
+.useractions { margin: .35rem 0 .2rem; }
+.usersep { border: none; border-top: 1px solid var(--border); margin: .7rem 0 1rem; }

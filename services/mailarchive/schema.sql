@@ -130,6 +130,27 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT
 );
 
+-- Benutzer des Web-UI (Mandantenfaehigkeit). role: 'admin' sieht/verwaltet
+-- alles; 'user' sieht nur die ihm zugewiesenen Konten (user_accounts).
+-- Gibt es keinen Benutzer, ist das UI ungeschuetzt (kein Aussperren).
+CREATE TABLE IF NOT EXISTS users (
+    id            BIGSERIAL PRIMARY KEY,
+    username      TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'user',   -- 'admin' | 'user'
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Welche Konten (nach Name, wie occurrences.account) ein Benutzer sehen darf.
+-- Fuer Admins irrelevant (die sehen alles).
+CREATE TABLE IF NOT EXISTS user_accounts (
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    account TEXT NOT NULL,
+    PRIMARY KEY (user_id, account)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_accounts_user ON user_accounts (user_id);
+
 -- Inkrementeller IMAP-Sync-Zustand pro Konto/Ordner.
 CREATE TABLE IF NOT EXISTS sync_state (
     account     TEXT NOT NULL,
