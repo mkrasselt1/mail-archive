@@ -60,7 +60,10 @@ Erfasst wird auf **zwei** Wegen gleichzeitig:
 | `web`     | UI: Suche, Postfach, Zeitachse, Konten (Store read-only) | `127.0.0.1:8080` |
 
 Alle drei Python-Dienste laufen aus **einem** Image (`services/`), nur mit
-unterschiedlichem Startbefehl.
+unterschiedlichem Startbefehl. Dieses Image gibt es auch fertig auf Docker Hub
+als [`mkrasselt1/mail-archive`](https://hub.docker.com/r/mkrasselt1/mail-archive):
+`docker compose up -d --build` baut es lokal, `docker compose pull` zieht die
+fertige Variante (z. B. auf einer NAS ohne Build).
 
 ## Schnellstart
 
@@ -258,12 +261,12 @@ gültig.
   aber wirklich nur dann, wenn das UI auch per HTTPS erreichbar ist (sonst
   scheitert der Login).
 
-Den **ersten** Zugang setzt man einmalig direkt im Container (danach in den
-Einstellungen änderbar):
-
-```powershell
-docker compose exec web python -c "from mailarchive import db, auth; auth.set_credentials(db.connect(), 'BENUTZER', 'PASSWORT')"
-```
+Den **ersten Admin** legt man am einfachsten über `ADMIN_USER` / `ADMIN_PASSWORD`
+in der `.env` an – sie greifen einmalig beim Start, solange noch kein Benutzer
+existiert. Alternativ ganz ohne diese Variablen starten und den ersten Admin im
+dann offenen UI unter *Einstellungen → Benutzer & Zugriff* anlegen. Weitere
+Benutzer und ihre Kontenzuordnung verwaltet man anschließend dort
+(siehe *Zugriffsschutz & Benutzer*).
 
 ## Wiederherstellen an der Quelle (einziger schreibender Zugriff)
 
