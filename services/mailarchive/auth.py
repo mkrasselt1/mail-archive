@@ -16,11 +16,14 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
 
 from . import db
+
+log = logging.getLogger("mailarchive.auth")
 
 COOKIE = "ma_session"
 MAX_AGE = 14 * 24 * 3600  # 14 Tage
